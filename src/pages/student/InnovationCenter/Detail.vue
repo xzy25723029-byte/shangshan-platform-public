@@ -6,6 +6,7 @@ import { api, useMock } from "../../../api";
 import SectionTitle from "../../../components/common/SectionTitle.vue";
 import MilestoneTimeline from "../../../components/project/MilestoneTimeline.vue";
 import Progress from "./Progress.vue";
+import StageMaterials from "../../../features/stage-materials/StageMaterials.vue";
 import {
   ClipboardText, Target, UserCircle, CalendarDots,
   Folder, FileText, Plus, PaperPlaneRight, CheckCircle, WarningCircle,
@@ -76,6 +77,7 @@ function askSuggestion(s) {
       </div>
     </div>
 
+    <StageMaterials :key="'materials-' + project.id" :project-id="project.id" />
     <Progress :key="project.id" :project-id="project.id" />
 
     <div class="project-grid">
