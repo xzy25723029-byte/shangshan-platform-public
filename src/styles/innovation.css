@@ -1,0 +1,54 @@
+.innovation-card { padding: 18px 22px; margin: 0 0 14px; }
+.innovation-card h2, .innovation-toolbar h1 { margin: 0; }
+.innovation-card h2 { font-size: 18px; }
+.innovation-card h3 { font-size: 14px; margin: 15px 0 6px; }
+.innovation-card > p, .innovation-card > ul { margin: 8px 0; }
+.innovation-toolbar, .innovation-actions, .innovation-search {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.innovation-toolbar { justify-content: space-between; margin-bottom: 12px; }
+.innovation-search { flex: 1; }
+.innovation-search input { width: min(100%, 280px); }
+.innovation-form { margin: 12px 0; }
+.innovation-form fieldset { display: grid; gap: 12px; min-width: 0; padding: 0; margin: 0; border: 0; }
+.innovation-fields { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 175px), 1fr)); }
+.innovation-form label { display: grid; gap: 4px; align-content: start; font-weight: 600; }
+.innovation-form :is(input:not([type=checkbox]), select, textarea), .innovation-search input, .innovation-actions select {
+  min-width: 0;
+  min-height: 36px;
+  padding: 7px 10px;
+  border: 1px solid #cbdde1;
+  border-radius: 7px;
+  background: white;
+  color: var(--ink);
+  font: inherit;
+  font-weight: 400;
+}
+.innovation-form textarea { resize: vertical; }
+.innovation-members { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.innovation-members label { display: flex; gap: 5px; }
+.innovation-facts { display: flex; flex-wrap: wrap; gap: 14px 28px; margin: 12px 0; }
+.innovation-facts dt { font-size: 12px; color: #54717a; }
+.innovation-facts dd { margin: 3px 0 0; font-weight: 600; }
+.innovation-list { list-style: none; padding: 0; }
+.innovation-list li { display: flex; justify-content: space-between; gap: 10px; padding: 8px 0; border-bottom: 1px solid #e5eef0; }
+.innovation-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.innovation-submission { border-top: 1px solid #e5eef0; padding: 10px 0 0; margin-top: 14px; }
+.innovation-submission summary { cursor: pointer; width: fit-content; color: #0d6672; font-weight: 600; }
+.innovation-board { display: grid; gap: 12px; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.innovation-column { display: grid; gap: 8px; align-content: start; background: #f1f7f8; border-radius: 9px; padding: 12px; }
+.innovation-column h3 { margin: 0; }
+.innovation-column h3 small { color: #56717a; margin-left: 4px; }
+.innovation-column > p { color: #56717a; margin: 0; }
+.innovation-task { display: grid; gap: 6px; border: 1px solid #dce9eb; border-radius: 7px; background: white; padding: 10px; overflow-wrap: anywhere; }
+.innovation-task h4 { margin: 0; }
+.innovation-task small, .innovation-task > span { color: #54717a; }
+.innovation-layout { display: grid; grid-template-columns: minmax(0, 3fr) minmax(230px, 2fr); gap: 14px; }
+.innovation-layout > section { min-width: 0; }
+@media (max-width: 760px) {
+  .innovation-layout, .innovation-board { grid-template-columns: minmax(0, 1fr); }
+  .innovation-card { padding: 14px; }
+}

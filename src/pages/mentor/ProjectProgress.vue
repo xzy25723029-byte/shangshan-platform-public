@@ -1,10 +1,12 @@
 <script setup>
 import { onMounted, ref } from "vue";
-import { api } from "../../api";
+import { innovationApi, toProgress } from "../../api/innovation";
 import ProgressContent from "../../components/project/ProgressContent.vue";
+import ProjectList from "../student/InnovationCenter/List.vue";
 import { useAuthStore } from "../../stores/auth";
 
 const auth = useAuthStore();
+const call = innovationApi(auth.user);
 const records = ref([]);
 const loading = ref(true);
 const loadError = ref(false);
@@ -19,7 +21,7 @@ async function loadRecords() {
   loading.value = true;
   loadError.value = false;
   try {
-    records.value = await api.getMentorProjectProgress(auth.user);
+    records.value = (await call("mentor_progress")).map(toProgress);
   } catch {
     loadError.value = true;
   } finally {
@@ -43,7 +45,7 @@ async function submitFeedback(record) {
   }
   saving.value = true;
   try {
-    const updated = await api.submitProjectFeedback(record.id, reply.value.trim(), auth.user);
+    const updated = toProgress(await call("feedback_progress", { id: record.id, feedback: reply.value.trim() }));
     record.feedback = updated.feedback;
     record.feedbackAt = updated.feedbackAt;
     savedId.value = record.id;
@@ -63,10 +65,12 @@ onMounted(loadRecords);
     <div class="page-banner">
       <div>
         <h1>大创管理</h1>
-        <p>查看指导课题的中期进展并给出反馈</p>
+        <p>管理课题成员、阶段要求与任务</p>
       </div>
     </div>
 
+    <ProjectList embedded />
+    <h2>学生进展汇报</h2>
     <button type="button" class="text-link" :disabled="loading || saving || !!selectedId" @click="loadRecords">刷新中期进展</button>
     <p v-if="loading" role="status">正在读取中期进展…</p>
     <p v-else-if="loadError" role="alert">暂时无法读取中期进展，请刷新后重试。</p>

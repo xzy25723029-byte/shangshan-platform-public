@@ -7,7 +7,8 @@
 - ✅ `src/api/supabase.js` 完整实现：邮箱注册（邀请码校验）/ 登录 / 学员审核 / 思想札记 / 啃硬骨头 / 认知侧写 / 治学军规 / 初心档案 / 原话墙（真实表 + RLS）
 - ✅ `supabase/migrations/0004_cloud.sql`：profiles 审核状态列 + 邀请码种子
 - ✅ Edge Function `validate-invite`（邀请码校验，service role）
-- 🔄 大创 / 毕设 / 导师端等：本地演示降级（控制台告警），后续逐个接入
+- ✅ 大创课题、阶段、任务和中期审核：见 [大创接口约定](innovation-workflow.md)
+- 🔄 毕设和其他未接入的页面仍使用本地演示数据
 - ❌ 微信登录：需学校主体资质，暂缓
 
 **操作步骤见文末「五、实操清单」**。
@@ -32,6 +33,9 @@
    - `supabase/migrations/0001_schema.sql`
    - `supabase/migrations/0002_rls.sql`
    - `supabase/migrations/0003_seed.sql`
+   - `supabase/migrations/0004_cloud.sql`
+   - `supabase/migrations/0005_project_progress.sql`
+   - `supabase/migrations/0006_innovation_workflow.sql`
 2. **复制 `.env.example` 为 `.env`**，填写：
    ```env
    VITE_USE_MOCK=false
@@ -52,7 +56,7 @@
 ## 五、实操清单（2026-08 版）
 
 1. **建项目**：https://supabase.com → New project → Name `shangshan`、Region **Singapore**、免费 Plan
-2. **跑迁移**：SQL Editor 按序执行 `0001_schema.sql` → `0002_rls.sql` → `0003_seed.sql` → `0004_cloud.sql`
+2. **跑迁移**：SQL Editor 按第二节的顺序执行全部迁移
 3. **部署函数**：Edge Functions → `validate-invite`（粘贴 `supabase/functions/validate-invite/index.ts`）→ Secrets 添加 `SUPABASE_URL` + `SUPABASE_SERVICE_ROLE_KEY`
 4. **拿凭据**：Settings → API → Project URL + anon public key → 发给开发者
 5. **配置部署**：`.env` 填三项 → `npm run build` → 部署 Cloudflare Pages（`shangshan.pages.dev`）

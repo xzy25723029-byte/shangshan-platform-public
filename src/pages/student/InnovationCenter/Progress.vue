@@ -1,12 +1,13 @@
 <script setup>
 import { onMounted, ref, watch } from "vue";
-import { api } from "../../../api";
+import { innovationApi, toProgress } from "../../../api/innovation";
 import { useAuthStore } from "../../../stores/auth";
 import SectionTitle from "../../../components/common/SectionTitle.vue";
 import ProgressContent from "../../../components/project/ProgressContent.vue";
 
 const props = defineProps({ projectId: { type: String, required: true } });
 const auth = useAuthStore();
+const call = innovationApi(auth.user);
 const summary = ref("");
 const challenges = ref("");
 const nextSteps = ref("");
@@ -26,7 +27,7 @@ async function loadRecords() {
   loading.value = true;
   loadError.value = "";
   try {
-    records.value = await api.getProjectProgress(props.projectId, auth.user);
+    records.value = (await call("progress", { project_id: props.projectId })).map(toProgress);
   } catch {
     loadError.value = "暂时无法读取进展记录，请重试。";
   } finally {
@@ -46,9 +47,10 @@ async function submit() {
   saving.value = true;
   try {
     submissionId ??= window.crypto.randomUUID();
-    const entry = await api.submitProjectProgress(props.projectId, {
-      id: submissionId, summary: summary.value.trim(), challenges: challenges.value.trim(), nextSteps: nextSteps.value.trim(),
-    }, auth.user);
+    const entry = toProgress(await call("submit_progress", {
+      project_id: props.projectId, id: submissionId, summary: summary.value.trim(),
+      challenges: challenges.value.trim(), next_steps: nextSteps.value.trim(),
+    }));
     submissionId = undefined;
     records.value = [entry, ...records.value.filter((item) => item.id !== entry.id)];
     summary.value = challenges.value = nextSteps.value = "";
@@ -65,8 +67,8 @@ onMounted(loadRecords);
 </script>
 
 <template>
-  <section class="card progress-card" aria-label="中期进展">
-    <SectionTitle title="中期进展" />
+  <section class="card progress-card" aria-label="学生进展汇报">
+    <SectionTitle title="学生进展汇报" />
     <form aria-label="提交中期进展" @submit.prevent="submit">
       <fieldset :disabled="saving || loading">
         <label>已完成工作
