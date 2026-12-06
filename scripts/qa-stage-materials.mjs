@@ -49,10 +49,10 @@ try {
   await panel.getByLabel("项目阶段").selectOption("final");
   await panel.getByText("本阶段暂无正式提交。").waitFor();
   assert.equal(await panel.locator("details").count(), 0);
-  assert.equal(await page.getByRole("form", { name: "提交中期进展" }).count(), 1);
+  assert.equal(await page.getByRole("region", { name: "中期进展", exact: true }).count(), 0);
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1));
   assert.deepEqual(errors, []);
-  console.log("PASS · 空文件、只上传不提交、多附件、跨刷新下载原始内容、版本递增、阶段隔离、手机布局、原中期汇报入口");
+  console.log("PASS · 空文件、只上传不提交、多附件、跨刷新下载原始内容、版本递增、阶段隔离、手机布局、已移除独立中期进展表单");
 } finally {
   await browser.close();
 }

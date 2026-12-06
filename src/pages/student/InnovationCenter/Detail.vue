@@ -5,7 +5,6 @@ import { ElMessage, ElMessageBox } from "element-plus";
 import { api, useMock } from "../../../api";
 import SectionTitle from "../../../components/common/SectionTitle.vue";
 import MilestoneTimeline from "../../../components/project/MilestoneTimeline.vue";
-import Progress from "./Progress.vue";
 import StageMaterials from "../../../features/stage-materials/StageMaterials.vue";
 import {
   ClipboardText, Target, UserCircle, CalendarDots,
@@ -78,7 +77,6 @@ function askSuggestion(s) {
     </div>
 
     <StageMaterials :key="'materials-' + project.id" :project-id="project.id" />
-    <Progress :key="project.id" :project-id="project.id" />
 
     <div class="project-grid">
       <div class="project-main">

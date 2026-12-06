@@ -74,9 +74,18 @@ export async function uploadStageFile(projectId, stage, item, user, onProgress) 
 
 export async function submitStageMaterials(projectId, stage, id, fileIds, user) {
   if (useMock) return demo.submitStageMaterials(projectId, stage, id, fileIds, user);
-  return unwrap(await supabase.rpc("submit_stage_materials", {
+  const submission = unwrap(await supabase.rpc("submit_stage_materials", {
     p_id: id, p_project: projectId, p_stage: stage, p_files: fileIds,
   }).single());
+
+  // The submission is committed. A slow or failed notification must not delay its confirmation.
+  void supabase.functions.invoke("innovation-notify", {
+    body: {
+      event: "submitted", projectId: submission.project_id,
+      stageId: submission.stage_id, submissionId: submission.id,
+    },
+  }).then(unwrap).catch(error => console.warn("导师通知发送失败", error.message));
+  return submission;
 }
 
 export async function downloadStageFile(file, user) {
