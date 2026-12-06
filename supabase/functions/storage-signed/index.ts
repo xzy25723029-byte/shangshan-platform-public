@@ -43,7 +43,7 @@ serve(async (req) => {
     // Supabase Storage 预签名上传（腾讯云 COS 接入时替换为 COS 预签名）
     const { data, error } = await supabase.storage
       .from("shangshan-files")
-      .createSignedUploadUrl(objectPath, { contentType: mimeType || "application/octet-stream" });
+      .createSignedUploadUrl(objectPath);
 
     if (error) {
       return new Response(JSON.stringify({ error: error.message }), {
@@ -70,7 +70,7 @@ serve(async (req) => {
       { headers: { ...corsHeaders, "Content-Type": "application/json" } },
     );
   } catch (e) {
-    return new Response(JSON.stringify({ error: String(e.message || e) }), {
+    return new Response(JSON.stringify({ error: String((e as Error)?.message ?? e) }), {
       status: 500,
       headers: { ...corsHeaders, "Content-Type": "application/json" },
     });
