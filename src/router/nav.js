@@ -31,6 +31,7 @@ export const mentorNav = [
 ];
 
 export const adminNav = [
+  { label: "大创管理", to: "/admin/projects", icon: "Atom" },
   { label: "人物库", to: "/admin/people", icon: "UsersThree" },
   { label: "视频资源", to: "/admin/videos", icon: "VideoCamera" },
   { label: "范例库", to: "/admin/cases", icon: "FileText" },
@@ -48,7 +49,6 @@ export const comingSoonPaths = [
   "/student/achievements",
   "/student/track",
   "/student/account",
-  "/mentor/projects",
   "/mentor/graduation",
   "/mentor/content",
   "/mentor/dashboard",

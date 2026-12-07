@@ -1,61 +1,67 @@
 <script setup>
-import { ref, watch } from "vue";
+import { computed, ref, watch } from "vue";
 import { useRoute } from "vue-router";
-import { ElMessage, ElMessageBox } from "element-plus";
-import { api, useMock } from "../../../api";
+import { useMock } from "../../../api";
+import { innovationApi } from "../../../api/innovation";
+import { useAuthStore } from "../../../stores/auth";
+import { projects as demoProjects } from "../../../data/projects";
+import ProjectSetupForm from "../../../components/project/ProjectSetupForm.vue";
+import ProjectBoard from "../../../components/project/ProjectBoard.vue";
+import ProjectStages from "../../../components/project/ProjectStages.vue";
+import "../../../styles/innovation.css";
 import SectionTitle from "../../../components/common/SectionTitle.vue";
-import MilestoneTimeline from "../../../components/project/MilestoneTimeline.vue";
 import StageMaterials from "../../../features/stage-materials/StageMaterials.vue";
 import {
   ClipboardText, Target, UserCircle, CalendarDots,
-  Folder, FileText, Plus, PaperPlaneRight, CheckCircle, WarningCircle,
+  Folder, FileText, PaperPlaneRight, CheckCircle, WarningCircle,
 } from "@/icons";
 
 /* 大创课题详情：摘要/成员/里程碑/倒计时待办（不催促、无红色逾期）/任务看板/资料/分工/复盘/笔记/导师建议/AI 助手 */
 
 const route = useRoute();
+const auth = useAuthStore();
+const call = innovationApi(auth.user);
 const project = ref(null);
+const assigning = ref(false);
+const back = computed(() => auth.isMentor ? "/mentor/projects" : auth.canManageContent ? "/admin/projects" : "/student/project");
+const materialsVisible = computed(() => project.value?.can_submit || auth.isMentor);
+let requestNumber = 0;
 const loading = ref(true);
 const loadError = ref(false);
 const todos = ref([]);
 const chat = ref("");
 const memberDialog = ref(false);
-const milestoneDialog = ref(false);
 const notesDialog = ref(false);
 
-watch(() => route.params.id, async (id, _previous, onCleanup) => {
-  let cancelled = false;
-  onCleanup(() => { cancelled = true; });
+async function loadProject() {
+  const id = route.params.id;
+  const token = ++requestNumber;
   loading.value = true;
   loadError.value = false;
-  project.value = null;
   try {
-    const result = await api.getProject(id);
-    if (cancelled) return;
-    project.value = result;
-    todos.value = (result?.todos || []).map((text) => ({ text, done: false }));
+    const row = await call("detail", { project_id: id });
+    if (token !== requestNumber) return;
+    if (!row) { project.value = null; return; }
+    const demo = useMock && demoProjects.find(p => p.id === id);
+    const firstLoad = project.value?.id !== id;
+    project.value = {
+      ...row, start: row.started_at, owner: row.owner_name,
+      mentor: demo && demo.mentor?.id === row.mentor_id ? demo.mentor : null,
+      files: demo?.files || [], notes: demo?.notes || [],
+      countdown: demo?.countdown, retro: demo?.retro, ai: demo?.ai,
+    };
+    if (firstLoad) todos.value = (demo?.todos || []).map(text => ({ text, done: false }));
   } catch {
-    if (!cancelled) loadError.value = true;
+    if (token === requestNumber) loadError.value = true;
   } finally {
-    if (!cancelled) loading.value = false;
-  }
-}, { immediate: true });
-
-/* 新建任务：加入任务看板（演示数据内存态） */
-async function addTask() {
-  try {
-    const { value } = await ElMessageBox.prompt("新任务名称", "新建任务", {
-      confirmButtonText: "添加",
-      cancelButtonText: "再想想",
-      inputPlaceholder: "如：补充冬季工况实验",
-      inputValidator: (v) => (v && v.trim() ? true : "任务名称不能为空"),
-    });
-    project.value.tasks.push({ name: value.trim(), owner: "avatar-user.png", date: "今天" });
-    ElMessage({ message: "任务已加入看板", type: "success" });
-  } catch {
-    /* 用户取消 */
+    if (token === requestNumber) loading.value = false;
   }
 }
+watch(() => route.params.id, () => {
+  project.value = null;
+  assigning.value = false;
+  void loadProject();
+}, { immediate: true });
 
 /* AI 建议：把问题填入输入框，由学生自己决定问什么 */
 function askSuggestion(s) {
@@ -65,9 +71,10 @@ function askSuggestion(s) {
 
 <template>
   <div v-if="project" class="project-page">
+    <p v-if="loadError" role="alert">刷新课题失败。<button type="button" class="text-link" @click="loadProject">重试</button></p>
     <div class="project-title" style="background-image: url(/assets/hero-water-city.png)">
       <span>大创中心　›　课题详情</span>
-      <h1>{{ project.name }} <em>{{ project.status }}</em></h1>
+      <h1>{{ project.name }} <em>{{ project.status === "archived" ? "已归档" : "进行中" }}</em></h1>
       <div class="project-meta">
         <span><ClipboardText :size="14" />课题类型　{{ project.type }}</span>
         <span><Target :size="14" />所属领域　{{ project.field }}</span>
@@ -76,7 +83,14 @@ function askSuggestion(s) {
       </div>
     </div>
 
-    <StageMaterials :key="'materials-' + project.id" :project-id="project.id" />
+    <router-link :to="back" class="text-link">返回课题列表</router-link>
+    <div v-if="project.can_manage" class="card innovation-card">
+      <button v-if="!assigning" type="button" class="btn ghost" @click="assigning = true">分配课题成员</button>
+      <ProjectSetupForm v-else :project="project" @saved="assigning = false; loadProject()" @cancel="assigning = false" />
+    </div>
+    <ProjectStages :key="'requirements-' + project.id" :project="project" @changed="loadProject" />
+    <StageMaterials v-if="materialsVisible" :key="'materials-' + project.id" :project="project" @changed="loadProject" />
+    <ProjectBoard :key="'board-' + project.id" :project="project" @changed="loadProject" />
 
     <div class="project-grid">
       <div class="project-main">
@@ -89,19 +103,14 @@ function askSuggestion(s) {
             <SectionTitle :title="`成员（${project.members.length}）`" action="查看成员" @action-click="memberDialog = true" />
             <div class="member-strip">
               <div v-for="m in project.members" :key="m.id || m.name">
-                <img :src="`/assets/${m.avatar}`" :alt="m.name" />
+                <img :src="`/assets/${m.avatar || 'avatar-user.png'}`" :alt="m.name" />
                 <b>{{ m.name }}</b><span>{{ m.role }}</span>
               </div>
             </div>
           </div>
         </div>
 
-        <div v-if="project.milestones.length" class="card">
-          <SectionTitle title="课题里程碑" action="查看里程碑详情" @action-click="milestoneDialog = true" />
-          <MilestoneTimeline :items="project.milestones" />
-        </div>
-
-        <div v-if="project.countdown || todos.length || project.tasks.length" class="project-widgets">
+        <div v-if="project.countdown || todos.length || project.files.length" class="project-widgets">
           <div v-if="project.countdown || todos.length" class="card">
             <SectionTitle title="倒计时与待办" note="只提醒，不催促" />
             <div v-if="project.countdown" class="countdown">
@@ -111,15 +120,6 @@ function askSuggestion(s) {
             <label v-for="t in todos" :key="t.text">
               <input v-model="t.done" type="checkbox" />{{ t.text }}
             </label>
-          </div>
-          <div class="card">
-            <SectionTitle title="任务看板" />
-            <div v-for="task in project.tasks" :key="task.id || task.name" class="task-row">
-              <span>{{ task.name }}</span>
-              <img :src="`/assets/${task.owner}`" alt="负责人" />
-              <small>{{ task.date }}</small>
-            </div>
-            <button v-if="useMock" class="text-link" @click="addTask"><Plus :size="14" />新建任务</button>
           </div>
           <div v-if="project.files.length" class="card">
             <SectionTitle title="资料与文件" />
@@ -131,7 +131,7 @@ function askSuggestion(s) {
           <SectionTitle title="成员分工" />
           <div class="member-list">
             <div v-for="m in project.members" :key="m.id || m.name">
-              <img :src="`/assets/${m.avatar}`" :alt="m.name" />
+              <img :src="`/assets/${m.avatar || 'avatar-user.png'}`" :alt="m.name" />
               <span><b>{{ m.name }}</b><small>{{ m.role }}</small></span>
               <p>{{ m.duty }}</p>
             </div>
@@ -184,24 +184,12 @@ function askSuggestion(s) {
     <el-dialog v-model="memberDialog" title="成员与分工" width="560px">
       <div class="dlg-member-list">
         <div v-for="m in project.members" :key="m.id || m.name" class="dlg-member">
-          <img :src="`/assets/${m.avatar}`" :alt="m.name" />
+          <img :src="`/assets/${m.avatar || 'avatar-user.png'}`" :alt="m.name" />
           <span><b>{{ m.name }}</b><small>{{ m.role }}</small></span>
           <p>{{ m.duty }}</p>
         </div>
       </div>
       <p class="dlg-note">成员名录不展示成果排名，只展示分工与方向。</p>
-    </el-dialog>
-
-    <!-- 里程碑详情弹窗 -->
-    <el-dialog v-model="milestoneDialog" title="里程碑详情" width="520px">
-      <div class="dlg-milestones">
-        <div v-for="m in project.milestones" :key="m.name" :class="m.state">
-          <span>{{ m.state === "done" ? "✓" : m.state === "current" ? "·" : "○" }}</span>
-          <b>{{ m.name }}</b>
-          <small>{{ m.date }}</small>
-        </div>
-      </div>
-      <p class="dlg-note">里程碑不是关卡——它们只记录课题走过与将要走的路。</p>
     </el-dialog>
 
     <!-- 笔记弹窗 -->
@@ -214,7 +202,7 @@ function askSuggestion(s) {
     <p v-if="loading" role="status">正在读取课题…</p>
     <p v-else-if="loadError" role="alert">暂时无法读取课题，请返回列表后重试。</p>
     <p v-else>无法访问此课题。</p>
-    <router-link v-if="!loading" to="/student/project">返回大创中心</router-link>
+    <router-link v-if="!loading" :to="back">返回大创中心</router-link>
   </div>
 </template>
 
@@ -281,13 +269,6 @@ function askSuggestion(s) {
 .dlg-member b, .dlg-member small { display: block; }
 .dlg-member small { font-size: 10px; color: #7a8d95; }
 .dlg-member p { margin: 0; font-size: 11px; color: #4a5f68; }
-.dlg-milestones { display: grid; gap: 6px; }
-.dlg-milestones > div { display: grid; grid-template-columns: 30px 1fr auto; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 8px; background: #f7fafb; }
-.dlg-milestones .done { background: var(--state-ok-bg); }
-.dlg-milestones .current { background: #eef7f8; }
-.dlg-milestones span { font-weight: 700; color: #16848a; }
-.dlg-milestones b { font-size: 12px; color: #3d5560; }
-.dlg-milestones small { font-size: 10px; color: #7a8d95; }
 .dlg-note-row { display: flex; align-items: center; gap: 8px; padding: 9px 4px; border-bottom: 1px solid #e7eef0; font-size: 12px; color: #3d5560; }
 .dlg-note { margin: 12px 0 0; font-size: 11px; color: #8a9ba2; }
 @media (max-width: 900px) {

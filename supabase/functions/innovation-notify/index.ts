@@ -3,7 +3,7 @@
 // 大创事件 → 企业微信自建应用消息（corpid + agentid + secret，定向发到人）
 //
 // 设计决策：
-//   · 触发方：前端在 innovation_submit / innovation_review_submission 成功后
+//   · 触发方：前端在正式提交或写入审核结果成功后
 //     调用本函数；通知是旁路，**调用方必须忽略本函数的错误**（通知失败不影响主流程）。
 //   · 接收人只在服务端判定，绝不采信请求体；profiles.wecom_userid 由管理员
 //     手工维护，为空的接收人跳过（不报错）；全部为空时返回 notified:0 优雅降级。
@@ -171,14 +171,27 @@ serve(async (req) => {
       return json({ error: "无权发送该项目的通知" }, 403);
     }
 
-    const allowed = (await isAdmin(user.id)) ||
-      project.owner_id === user.id ||
-      project.mentor_id === user.id ||
-      (await isProjectMember(projectId, user.id));
-    if (!allowed) {
-      return json({ error: "无权发送该项目的通知" }, 403);
-    }
+    const { data: submission, error: submissionError } = await supabase.from("project_stage_submissions")
+      .select("id, status, submitted_by, reviewed_by")
+      .eq("id", submissionId).eq("project_id", projectId).eq("stage_id", stageId).maybeSingle();
+    if (submissionError) return json({ error: "读取提交版本失败" }, 500);
+    const allowed = (event === "reviewed" && submission?.reviewed_by === user.id) ||
+      project.owner_id === user.id || project.mentor_id === user.id ||
+      (await isProjectMember(projectId, user.id)) || (await isAdmin(user.id));
+    if (!allowed) return json({ error: "无权发送该项目的通知" }, 403);
+    if (!submission) return json({ error: "提交版本不存在" }, 404);
 
+    let reviewerId = project.mentor_id;
+    if (stageId === "midterm") {
+      const { data: requirement, error } = await supabase.from("project_stages")
+        .select("reviewer_id").eq("project_id", projectId).eq("kind", "midterm")
+        .not("published_at", "is", null).maybeSingle();
+      if (error) return json({ error: "读取阶段审核人失败" }, 500);
+      reviewerId = requirement?.reviewer_id ?? reviewerId;
+    }
+    if (event === "reviewed" && submission.status === "pending") {
+      return json({ error: "该版本尚未审核" }, 409);
+    }
     // ---------- 3) 幂等去重 ----------
     const { data: notified, error: dupError } = await supabase
       .from("audit_logs")
@@ -197,8 +210,8 @@ serve(async (req) => {
     // ---------- 4) 接收人服务端判定（绝不来自请求体） ----------
     let receiverIds: string[] = [];
     if (event === "submitted") {
-      // 学生提交/重交 → 项目导师
-      if (project.mentor_id) receiverIds = [project.mentor_id];
+      // 学生提交/重交 → 阶段审核导师
+      if (reviewerId) receiverIds = [reviewerId];
     } else {
       // 导师通过/退回 → 项目全部成员（负责人 + 成员表）
       const { data: members, error: memberError } = await supabase
