@@ -5,6 +5,8 @@ import { chromium } from "playwright";
 import { createServer } from "vite";
 
 const projectId = randomUUID();
+const mentorId = randomUUID();
+let allowReview = false;
 const drafts = ["开题报告.pdf", "修订稿.pdf"].map(file_name => ({ id: randomUUID(), file_name }));
 const history = [];
 const notices = [];
@@ -27,22 +29,29 @@ try {
   browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined });
   const page = await browser.newPage();
   page.setDefaultTimeout(10000);
-  await page.addInitScript(() => localStorage.setItem("ss_session", JSON.stringify({
-    role: "student", name: "测试学生", mode: "formal", status: "approved",
-  })));
+  await page.addInitScript(() => {
+    if (!localStorage.getItem("ss_session")) localStorage.setItem("ss_session", JSON.stringify({
+      role: "student", name: "测试学生", mode: "formal", status: "approved",
+    }));
+  });
 
   await page.route("**/rest/v1/**", async route => {
     const name = new URL(route.request().url()).pathname.split("/").pop();
     switch (name) {
-      case "projects":
-        return route.fulfill({ json: [{ id: projectId, name: "本地验收项目" }] });
-      case "project_members":
-      case "project_tasks":
-        return route.fulfill({ json: [] });
+      case "innovation_workflow":
+        assert.equal(route.request().postDataJSON().operation, "detail");
+        return route.fulfill({ json: { id: projectId, name: "本地验收项目", mentor_id: mentorId, can_submit: true, members: [], stages: [], tasks: [] } });
       case "project_stage_files":
         return route.fulfill({ json: drafts });
-      case "project_stage_submissions":
-        return route.fulfill({ json: history });
+      case "project_stage_submissions": {
+        if (route.request().method() !== "PATCH") return route.fulfill({ json: history });
+        const params = new URL(route.request().url()).searchParams;
+        assert.equal(params.get("id"), "eq." + history[0].id);
+        assert.equal(params.get("status"), "eq.pending");
+        const changes = route.request().postDataJSON();
+        assert.deepEqual(changes, { status: "returned", review_feedback: "请补充图表" });
+        return route.fulfill({ json: allowReview ? Object.assign(history[0], changes) : null });
+      }
       case "submit_stage_materials": {
         if (rejectSubmission) return route.fulfill({ status: 400, json: { message: "材料提交失败" } });
         const args = route.request().postDataJSON();
@@ -89,7 +98,25 @@ try {
       event: "submitted", projectId, stageId: "opening", submissionId: history[0].id,
     });
   }
-  console.log("PASS · 提交失败无通知、首次提交与重交通知载荷、通知失败后页面仍显示待审版本");
+  await page.evaluate(id => localStorage.setItem("ss_session", JSON.stringify({
+    id, role: "mentor", name: "审核导师", mode: "formal", status: "approved",
+  })), mentorId);
+  await page.goto("about:blank");
+  await page.goto(server.resolvedUrls.local[0] + "#/mentor/projects/" + projectId + "/opening?submission=" + history[0].id);
+  const review = panel.getByRole("form", { name: "审核阶段材料" });
+  await review.getByLabel("审核反馈").fill("请补充图表");
+  await review.getByRole("button", { name: "退回补充" }).click();
+  await panel.getByText("提交已更新或无审核权限，请刷新。").waitFor();
+  assert.equal(notices.length, 2);
+  allowReview = true;
+  const [reviewNotice] = await Promise.all([
+    page.waitForResponse(response => response.url().endsWith("/functions/v1/innovation-notify")),
+    review.getByRole("button", { name: "退回补充" }).click(),
+  ]);
+  assert.equal(reviewNotice.status(), 502);
+  await panel.getByText("第 2 版已退回。").waitFor();
+  assert.deepEqual(notices[2], { event: "reviewed", projectId, stageId: "opening", submissionId: history[0].id });
+  console.log("PASS · 提交和审核成功后发送对应版本的通知，失败的写入不触发通知，通知失败保留提交和审核结果");
 } finally {
   await browser?.close();
   await server.close();

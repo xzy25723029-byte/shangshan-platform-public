@@ -4,9 +4,9 @@
 
 ## 正式环境接入
 
-沿用团队 Supabase、已部署的 `storage-signed` 函数及其私有桶 `shangshan-files`。在已有 0001–0005 的数据库应用 `supabase/migrations/0006_stage_materials.sql` 后，按现有项目配置启用正式模式。未配置云端时，默认演示模式在 IndexedDB 中保存原始文件和版本，仅同一浏览器可见。
+沿用团队 Supabase、已部署的 `storage-signed` 函数及其私有桶 `shangshan-files`。依次应用仓库迁移至 `0009_innovation_management.sql` 后，按现有项目配置启用正式模式。未配置云端时，默认演示模式在 IndexedDB 中保存原始文件和版本，仅同一浏览器可见。
 
-上传签名、传输文件、登记草稿、正式提交是独立步骤。签名函数沿用原行为；B 组只在能核实存储对象后登记草稿。正式提交再次核实全部文件，按项目和阶段在同一事务中分配版本、绑定文件、生成待审记录。相同提交 ID 和同一组文件可安全重试。正式提交成功后，前端使用数据库返回的提交编号调用 `innovation-notify`，由服务端向项目导师发送企业微信提醒。通知独立于提交结果，学生可立即查看待审版本。
+上传签名、传输文件、登记草稿、正式提交是独立步骤。签名函数沿用原行为；B 组只在能核实存储对象后登记草稿。正式提交再次核实全部文件，按项目和阶段在同一事务中分配版本、绑定文件、生成待审记录。相同提交 ID 和同一组文件可安全重试。正式提交成功后，前端使用数据库返回的提交编号调用 `innovation-notify`，由服务端向该阶段的审核导师发送企业微信提醒。通知独立于提交结果，学生可立即查看待审版本。
 
 ## 待审列表与历史下载
 
@@ -16,12 +16,15 @@
 | 提交记录 | `id` 为提交编号，同时提供 `project_id`、`stage_id`、`version`、`submitted_by`、`submitter_name`、`submitted_at`、`status`。 |
 | 某一版的附件 | 对 `project_stage_files` 按 `submission_id` 查询。返回的每个文件包含 `id`、`file_name`、`file_path`。也可调用 `getStageMaterials(projectId, stageId, user)` 获取含附件的 `history`。 |
 | 下载 | 点击下载时调用 `downloadStageFile(file, user)`。正式环境按当前会话检查读取权限，再生成 60 秒的签名下载地址。数据库只保存对象路径。 |
+| 导师待审与通知落点 | 进入导师端「大创管理」的「待审阶段材料」，或打开 `/#/mentor/projects/{projectId}/{stageId}?submission={submissionId}`，可查看附件并审核对应版本。 |
 | 学生通知落点 | `/#/student/project/{projectId}?stage={stageId}&submission={submissionId}` 可选中阶段并展开该次提交。 |
 
-导师身份按项目的 `projects.mentor_id` 校验。D 组在自己的审核页面消费待审接口，审核决定和反馈由 D 组对接。学生在课题详情的「阶段材料」中选择「中期检查」并提交材料。
+中期要求发布后，由该阶段指定的导师审核。其余阶段由项目指导导师审核。学生通过「阶段材料」勾选附件，为每项中期要求选择对应文件。提交保存当时的完成标准、清单和附件映射，导师退回时填写补充意见。重交生成新版本，原附件和反馈仍可按版本查阅。
 
 ## 本地验收
 
 演示模式运行 `npm run dev`，再运行 `node scripts/qa-stage-materials.mjs`。可用 `BASE_URL` 指向开发服务器，并用 `CHROMIUM_PATH` 指定本机 Chromium。
 
 运行 `node scripts/qa-stage-notification.mjs` 可验证正式模式的通知流程。脚本启动临时本地站点，模拟提交失败、通知成功和通知失败，检查请求内容与页面上的待审版本。
+
+对静态演示运行 `npm run build` 和 `node scripts/qa-innovation-integration.mjs`。脚本启动本地预览，验证历史数据升级、课题建档、分配、看板及学生和导师退回重交的全过程。数据库迁移至 0009 后，可用 `psql -X -v ON_ERROR_STOP=1 -f scripts/test-innovation-management.sql` 验证正式数据库权限与版本规则。

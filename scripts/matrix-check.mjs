@@ -115,12 +115,8 @@ await page.waitForFunction(() => document.querySelector(".gd-link-row")?.textCon
 check("student", "毕设关联第3层交付物", (await page.locator(".gd-link-row .pill").allTextContents()).some((t) => t.includes("已关联")));
 
 await goto("/student/project/p1");
-await page.locator("button:has-text('新建任务')").click();
-await page.waitForTimeout(500);
-await page.locator(".el-message-box input").fill("QA 矩阵任务");
-await page.locator(".el-message-box button:has-text('添加')").click();
-await page.waitForTimeout(600);
-check("student", "大创新建任务", await page.locator(".task-row span:has-text('QA 矩阵任务')").count() > 0);
+await page.getByRole("region", { name: "任务看板" }).waitFor();
+check("student", "学生任务看板仅展示获分配的更新操作", await page.getByRole("button", { name: "新建任务" }).count() === 0);
 
 await goto("/student/members");
 await page.locator("button:has-text('求带 TA 聊聊')").first().click();

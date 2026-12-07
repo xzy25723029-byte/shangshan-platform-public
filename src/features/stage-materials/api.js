@@ -72,20 +72,25 @@ export async function uploadStageFile(projectId, stage, item, user, onProgress) 
   unwrap(await register());
 }
 
-export async function submitStageMaterials(projectId, stage, id, fileIds, user) {
-  if (useMock) return demo.submitStageMaterials(projectId, stage, id, fileIds, user);
+export async function submitStageMaterials(projectId, stage, id, fileIds, user, requirement) {
+  if (useMock) return demo.submitStageMaterials(projectId, stage, id, fileIds, user, requirement);
   const submission = unwrap(await supabase.rpc("submit_stage_materials", {
     p_id: id, p_project: projectId, p_stage: stage, p_files: fileIds,
+    ...(requirement && { p_revision: requirement.revision, p_requirement_files: requirement.files }),
   }).single());
 
+  notifyStage("submitted", submission);
+  return submission;
+}
+
+function notifyStage(event, submission) {
   // The submission is committed. A slow or failed notification must not delay its confirmation.
   void supabase.functions.invoke("innovation-notify", {
     body: {
-      event: "submitted", projectId: submission.project_id,
+      event, projectId: submission.project_id,
       stageId: submission.stage_id, submissionId: submission.id,
     },
-  }).then(unwrap).catch(error => console.warn("导师通知发送失败", error.message));
-  return submission;
+  }).then(unwrap).catch(error => console.warn("阶段通知发送失败", error.message));
 }
 
 export async function downloadStageFile(file, user) {
@@ -107,4 +112,17 @@ export async function listPendingStageSubmissions(user) {
   if (useMock) return demo.listPendingStageSubmissions(user);
   return unwrap(await supabase.from("project_stage_pending_review").select("*")
     .order("submitted_at", { ascending: false }));
+}
+
+export async function reviewStageSubmission(entry, status, feedback, user) {
+  if (!["approved", "returned"].includes(status) || (status === "returned" && !feedback.trim())) {
+    throw new Error("退回时请填写需要补充的内容。");
+  }
+  if (useMock) return demo.reviewStageSubmission(entry, status, feedback, user);
+  const updated = unwrap(await supabase.from("project_stage_submissions")
+    .update({ status, review_feedback: feedback.trim() || null }).eq("id", entry.id)
+    .eq("status", "pending").select("*").maybeSingle());
+  if (!updated) throw new Error("提交已更新或无审核权限，请刷新。");
+  notifyStage("reviewed", updated);
+  return updated;
 }

@@ -3,8 +3,24 @@ import { onMounted, ref } from "vue";
 import { api } from "../../api";
 import ProgressContent from "../../components/project/ProgressContent.vue";
 import { useAuthStore } from "../../stores/auth";
+import { listPendingStageSubmissions, stages } from "../../features/stage-materials/api";
+import ProjectList from "../student/InnovationCenter/List.vue";
 
 const auth = useAuthStore();
+const pending = ref([]);
+const loadingPending = ref(true);
+const pendingError = ref(false);
+async function loadPending() {
+  loadingPending.value = true;
+  pendingError.value = false;
+  try {
+    pending.value = await listPendingStageSubmissions(auth.user);
+  } catch {
+    pendingError.value = true;
+  } finally {
+    loadingPending.value = false;
+  }
+}
 const records = ref([]);
 const loading = ref(true);
 const loadError = ref(false);
@@ -56,6 +72,7 @@ async function submitFeedback(record) {
 }
 
 onMounted(loadRecords);
+onMounted(loadPending);
 </script>
 
 <template>
@@ -63,10 +80,28 @@ onMounted(loadRecords);
     <div class="page-banner">
       <div>
         <h1>大创管理</h1>
-        <p>查看指导课题的中期进展并给出反馈</p>
+        <p>管理指导课题并审核学生提交的阶段材料</p>
       </div>
     </div>
 
+    <ProjectList embedded />
+    <section class="card innovation-card" aria-label="待审阶段材料">
+      <header class="innovation-toolbar">
+        <h2>待审阶段材料</h2>
+        <button type="button" class="text-link" :disabled="loadingPending" @click="loadPending">刷新待审列表</button>
+      </header>
+      <p v-if="loadingPending" role="status">正在读取待审材料…</p>
+      <p v-else-if="pendingError" role="alert">无法读取待审材料，请刷新后重试。</p>
+      <p v-else-if="!pending.length">目前没有待审材料。</p>
+      <ul v-else class="innovation-list">
+        <li v-for="entry in pending" :key="entry.id">
+          <router-link :to="{ path: '/mentor/projects/' + entry.project_id + '/' + entry.stage_id, query: { submission: entry.id } }">
+            {{ entry.project_name }} · {{ stages[entry.stage_id] }} · 第 {{ entry.version }} 版 · {{ entry.submitter_name }}
+          </router-link>
+        </li>
+      </ul>
+    </section>
+    <h2>学生进展记录</h2>
     <button type="button" class="text-link" :disabled="loading || saving || !!selectedId" @click="loadRecords">刷新中期进展</button>
     <p v-if="loading" role="status">正在读取中期进展…</p>
     <p v-else-if="loadError" role="alert">暂时无法读取中期进展，请刷新后重试。</p>
