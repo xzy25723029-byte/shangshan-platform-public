@@ -26,6 +26,8 @@ const localFallback = (name, fn) => async (...args) => {
 const uid = async () => (await supabase.auth.getUser()).data.user?.id;
 const delay = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// 企业微信绑定信息仅通过当前账号的验证接口读取。
+const profileColumns = "id, username, real_name, role, grade, avatar_url, status, invited_code, created_at";
 const toClientUser = (p) => ({
   id: p.id,
   username: p.username,
@@ -87,7 +89,7 @@ export async function loginByEmail({ email, password }) {
 export async function listFormalUsers() {
   const { data, error } = await supabase
     .from("profiles")
-    .select("*")
+    .select(profileColumns)
     .order("created_at", { ascending: false });
   if (error) throw new Error(error.message);
   return (data || []).map(toClientUser);
@@ -345,7 +347,7 @@ export const getSkillGrants = localFallback("getSkillGrants", mock.getSkillGrant
 export const getMentorWeekStatus = localFallback("getMentorWeekStatus", mock.getMentorWeekStatus);
 
 async function profileOf(userId) {
-  const { data, error } = await supabase.from("profiles").select("*").eq("id", userId).maybeSingle();
+  const { data, error } = await supabase.from("profiles").select(profileColumns).eq("id", userId).maybeSingle();
   if (error) throw new Error(error.message);
   return data;
 }

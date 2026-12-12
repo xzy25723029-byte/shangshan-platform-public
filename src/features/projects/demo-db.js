@@ -1,9 +1,9 @@
-import { seedProjects } from "./demo-directory";
+import { seedProjects, upgradeProject } from "./demo-directory";
 
 let database;
 function open() {
   if (!database) database = new Promise((resolve, reject) => {
-    const req = window.indexedDB.open("ss-stage-materials", 2);
+    const req = window.indexedDB.open("ss-stage-materials", 3);
     req.onupgradeneeded = (event) => {
       const db = req.result;
       if (event.oldVersion < 1) {
@@ -12,8 +12,19 @@ function open() {
         }
         db.createObjectStore("blobs");
       }
-      const records = db.createObjectStore("projects", { keyPath: "id" });
-      seedProjects().forEach(project => records.add(project));
+      if (event.oldVersion < 2) {
+        const records = db.createObjectStore("projects", { keyPath: "id" });
+        seedProjects().forEach(project => records.add(project));
+        return;
+      }
+      // v3：课题升级为「立项—开题—中期—结题—成果沉淀」全流程结构
+      const cursor = req.transaction.objectStore("projects").openCursor();
+      cursor.onsuccess = () => {
+        const row = cursor.result;
+        if (!row) return;
+        row.update(upgradeProject(row.value));
+        row.continue();
+      };
     };
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => { database = undefined; reject(req.error); };
