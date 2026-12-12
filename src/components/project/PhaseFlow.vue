@@ -2,7 +2,7 @@
 import { computed, ref, watch } from "vue";
 import { innovationApi } from "../../api/innovation";
 import { useAuthStore } from "../../stores/auth";
-import { PHASES, CLOSED, phaseIndex, phaseName, nextPhase, readiness, formatDay, formatTime } from "../../features/projects/lifecycle";
+import { PHASES, CLOSED, phaseStepState, phaseName, nextPhase, readiness, formatDay, formatTime } from "../../features/projects/lifecycle";
 import { Check, CheckCircle, CircleDashed, Flag, Clock, WarningCircle, CalendarDots, PaperPlaneRight } from "@/icons";
 
 const props = defineProps({
@@ -17,13 +17,14 @@ const closed = computed(() => current.value === CLOSED);
 const next = computed(() => nextPhase(current.value));
 const checks = computed(() => readiness(props.project));
 const unmet = computed(() => checks.value.filter(c => !c.ok && !c.optional));
+const awaitingApproval = computed(() => unmet.value.some(c => c.requiredForAdvance));
 const request = computed(() => props.project.phase_request);
 const myRequest = computed(() => request.value?.by_id === auth.user?.id);
 const unavailable = computed(() => !!props.project.lifecycle_unavailable);
 
 const steps = computed(() => PHASES.map((phase, index) => {
   const approved = [...(props.project.phase_log || [])].reverse().find(e => e.action === "approve" && e.from === phase.key);
-  const state = index < phaseIndex(current.value) ? "done" : phase.key === current.value ? "current" : "upcoming";
+  const state = phaseStepState(props.project, phase);
   return { ...phase, index, state, planned: props.project.phase_dates?.[phase.key], confirmed: approved?.at };
 }));
 
@@ -45,6 +46,7 @@ async function act(operation, payload = {}) {
     return true;
   } catch (e) {
     error.value = e.message || "操作失败，请刷新后重试。";
+    if (operation === "decide_advance") emit("changed");
     return false;
   } finally {
     busy.value = false;
@@ -107,7 +109,8 @@ async function saveDates() {
           <template v-else>{{ step.index + 1 }}</template>
         </span>
         <b>{{ step.name }}</b>
-        <small v-if="step.confirmed">导师确认 {{ formatDay(step.confirmed) }}</small>
+        <small v-if="step.state === 'unverified'">已推进 · 缺少有效材料审核记录</small>
+        <small v-else-if="step.confirmed">导师确认 {{ formatDay(step.confirmed) }}</small>
         <small v-else-if="step.planned">计划 {{ step.planned }}</small>
         <small v-else>{{ step.state === "current" ? "进行中" : "待安排" }}</small>
         <em v-if="step.state === 'current'" class="ic-badge teal">当前阶段</em>
@@ -171,9 +174,9 @@ async function saveDates() {
           <label class="ic-field">确认意见 / 修改建议
             <textarea v-model="note" class="ic-input" rows="3" maxlength="1000" :placeholder="`对进入「${phaseName(next)}」的意见；暂不进入时请写明需要完善的内容`" />
           </label>
-          <p v-if="unmet.length" class="ic-muted">指导导师可结合检查结果决定是否推进。</p>
+          <p v-if="awaitingApproval" class="ic-muted">当前阶段的最新正式提交经指导导师审核通过后，方可确认进入下一阶段。</p>
           <div class="innovation-actions">
-            <button type="button" class="btn" :disabled="busy" @click="decide(true)">确认进入「{{ phaseName(next) }}」</button>
+            <button type="button" class="btn" :disabled="busy || awaitingApproval" @click="decide(true)">确认进入「{{ phaseName(next) }}」</button>
             <button type="button" class="btn warm" :disabled="busy" @click="decide(false)">暂不进入，反馈意见</button>
           </div>
         </template>

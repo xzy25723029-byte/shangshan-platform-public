@@ -1,9 +1,8 @@
 import { read, transaction } from "../projects/demo-db";
 import { isMember, canReview, assertStageOpen } from "../projects/demo";
 
-function canReadFiles(project, stage, user) {
-  return isMember(project, user) || canReview(project, stage, user) ||
-    (user?.role === "mentor" && project?.mentor_id === user.id);
+function canReadFiles(project, user) {
+  return isMember(project, user) || canReview(project, user);
 }
 
 export function attachmentSummary(files) {
@@ -15,7 +14,7 @@ export async function assessSubmission(entry, user) {
     const store = tx.objectStore("submissions");
     const row = await read(store.get(entry.id));
     const project = row && await read(tx.objectStore("projects").get(row.project_id));
-    if (!row || !canReview(project, row.stage_id, user)) throw new Error("无权预审此版本。");
+    if (!row || !canReview(project, user)) throw new Error("无权预审此版本。");
     const files = await read(tx.objectStore("files").index("stage").getAll([row.project_id, row.stage_id]));
     row.assessment = attachmentSummary(files.filter(file => file.submission_id === row.id));
     store.put(row);
@@ -43,7 +42,7 @@ export async function getStageMaterials(projectId, stage, user) {
     const [files, history] = await Promise.all(["files", "submissions"]
       .map(name => read(tx.objectStore(name).index("stage").getAll(key))));
     return { drafts: student ? files.filter(f => !f.submission_id && f.stage_id === stage && project.phase === stage) : [],
-      history: history.filter(s => canReadFiles(project, s.stage_id, user))
+      history: (canReadFiles(project, user) ? history : [])
         .sort((a,b) => b.submitted_at.localeCompare(a.submitted_at) || b.version - a.version)
         .map(s => ({ ...s, files: files.filter(f => f.submission_id === s.id) })) };
   });
@@ -76,7 +75,9 @@ export async function submitStageMaterials(projectId, stage, id, fileIds, user, 
     const entry = { id, project_id: projectId, stage_id: stage, submitted_by: user.id, submitter_name: user.name,
       submission_note: note,
       version: versions.reduce((max, s) => Math.max(max, s.version), 0) + 1,
-      submitted_at: new Date().toISOString(), status: "pending", requirement_snapshot: config || null, requirement_files: requirement?.files || null, fileIds };
+      submitted_at: new Date().toISOString(), status: "pending",
+      requirement_snapshot: config ? { ...config, reviewer_id: project.mentor_id, completion_rule: "on_approval" } : null,
+      requirement_files: requirement?.files || null, fileIds };
     submissions.add(entry);
     chosen.forEach(f => files.put({ ...f, submission_id: id }));
     return entry;
@@ -86,7 +87,7 @@ export async function localDownload(item, user) {
   const blob = await transaction(["projects", "files", "blobs"], "readonly", async tx => {
     const f = await read(tx.objectStore("files").get(item.id));
     const project = f && await read(tx.objectStore("projects").get(f.project_id));
-    if (!project || !(isMember(project, user) || (f.submission_id && canReadFiles(project, f.stage_id, user)))) {
+    if (!project || !(isMember(project, user) || (f.submission_id && canReadFiles(project, user)))) {
       throw new Error("无权下载材料。");
     }
     return read(tx.objectStore("blobs").get(f.id));
@@ -101,7 +102,7 @@ export async function listPendingStageSubmissions(user) {
     const latest = new Map();
     for (const row of rows) {
       const key = row.project_id + "/" + row.stage_id;
-      if (canReview(projects.find(p => p.id === row.project_id), row.stage_id, user) &&
+      if (canReview(projects.find(p => p.id === row.project_id), user) &&
         (!latest.has(key) || latest.get(key).version < row.version)) latest.set(key, row);
     }
     return [...latest.values()].filter(row => row.status === "pending")
@@ -116,7 +117,7 @@ export async function reviewStageSubmission(entry, status, feedback, user) {
     const store = tx.objectStore("submissions");
     const versions = await read(store.index("stage").getAll([entry.project_id, entry.stage_id]));
     const current = versions.sort((a,b) => b.version - a.version)[0];
-    if (!canReview(project, entry.stage_id, user) || current?.id !== entry.id || current.status !== "pending") {
+    if (!canReview(project, user) || current?.id !== entry.id || current.status !== "pending") {
       throw new Error("该提交已更新或无审核权限，请刷新。");
     }
     Object.assign(current, { status, review_feedback: feedback, reviewed_by: user.id, reviewed_at: new Date().toISOString() });

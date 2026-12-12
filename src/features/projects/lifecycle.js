@@ -27,6 +27,12 @@ export function nextPhase(key) {
   return index >= PHASE_KEYS.length - 1 ? null : PHASE_KEYS[index + 1];
 }
 
+export function phaseStepState(project, phase) {
+  if (phase.key === project.phase) return "current";
+  if (phaseIndex(phase.key) >= phaseIndex(project.phase)) return "upcoming";
+  return phase.stage && !project.approved_stages?.includes(phase.stage) ? "unverified" : "done";
+}
+
 /* ---------- 开题工作区 ---------- */
 export const OPENING_TEXT_FIELDS = {
   literature: { label: "文献调研记录", placeholder: "检索的数据库与关键词、精读的核心文献及其要点……" },
@@ -74,7 +80,7 @@ export function openingSectionDone(project, key) {
   if (key === "schedule") return opening.schedule?.length > 0;
   if (key === "resources") return opening.resources?.length > 0;
   if (key === "budget") return opening.budget?.length > 0;
-  if (key === "materials") return !!project.stage_reviews?.opening;
+  if (key === "materials") return !!project.approved_stages?.includes("opening");
   if (key === "rehearsal") return opening.rehearsals?.length > 0;
   if (key === "sync") return (project.discussions || []).some(d => d.phase === "opening");
   if (key === "team") {
@@ -93,25 +99,34 @@ export function budgetTotal(rows = []) {
   return rows.reduce((sum, row) => sum + (Number(row.amount) || 0), 0);
 }
 
-/* ---------- 阶段推进检查项（提示用，最终由导师判断） ---------- */
+/* 材料审核是推进的必要条件，其他准备事项供导师参考。 */
 export function readiness(project) {
   const reviews = project.stage_reviews || {};
   const stage = project.phase;
   const latest = reviews[stage];
   const materialName = { opening: "开题", midterm: "中期", final: "结题" }[stage];
   const midterm = project.stages?.find(s => s.kind === "midterm");
-  const reviewer = stage === "midterm" && midterm?.published_at ? midterm.reviewer_name || "中期审核导师" : "指导导师";
-  const reviewHelp = latest?.status === "returned"
-    ? `第 ${latest.version} 版已退回。学生先查看导师反馈，补充材料并提交新版本，再由${reviewer}复审。`
-    : latest
-      ? `第 ${latest.version} 版待审。请${reviewer}打开该版本，核对提交说明和附件，选择「通过」或「退回补充」。`
-      : `等待学生提交。收到材料后，由${reviewer}打开待审版本，选择「通过」或「退回补充」。`;
   const review = {
     label: `${materialName}材料已通过导师审核`,
-    pendingLabel: latest?.status === "returned" ? `${materialName}材料需修改后重交` : latest ? `${materialName}材料等待导师审核` : `${materialName}材料尚未送审`,
-    ok: latest?.status === "approved", help: reviewHelp,
-    target: latest ? "stage-materials" : null, action: latest?.status === "returned" ? "查看退回反馈" : "查看待审版本", version: latest?.id,
+    ok: latest?.status === "approved" && !!project.approved_stages?.includes(stage),
+    requiredForAdvance: true, target: latest ? "stage-materials" : null, version: latest?.id,
   };
+  if (!latest) {
+    review.pendingLabel = `${materialName}材料尚未送审`;
+    review.help = "等待学生提交。收到材料后，由指导导师审核最新版本。";
+  } else if (latest.status === "approved" || (stage === "midterm" && midterm?.published_at && midterm.status === "planned")) {
+    review.pendingLabel = `${materialName}材料需重新提交`;
+    review.help = "请学生按当前要求重新提交，由本课题指导导师审核新版本。";
+    review.action = "查看历史版本";
+  } else if (latest.status === "returned") {
+    review.pendingLabel = `${materialName}材料需修改后重交`;
+    review.help = `第 ${latest.version} 版已退回。请学生查看反馈，补充材料并提交新版本。`;
+    review.action = "查看退回反馈";
+  } else {
+    review.pendingLabel = `${materialName}材料等待导师审核`;
+    review.help = `第 ${latest.version} 版待审。请指导导师核对提交说明和附件。`;
+    review.action = "查看待审版本";
+  }
   const submission = {
     label: `${materialName}材料已提交`, pendingLabel: `${materialName}材料尚未提交`, ok: !!latest,
     help: "学生在阶段材料区选择附件，可填写提交说明，再点「代表小组正式提交」。", target: "stage-materials", action: "查看阶段材料",
@@ -141,8 +156,7 @@ export function readiness(project) {
       return [
         { label: "导师已发布中期检查要求", ok: !!midterm?.published_at, optional: true },
         submission,
-        midterm?.completion_rule === "on_submission" && midterm.status === "completed" && !review.ok
-          ? { label: "已按导师设置的提交规则完成中期检查", ok: true } : review,
+        review,
       ];
     case "final":
       return [submission, review];

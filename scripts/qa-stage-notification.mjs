@@ -39,6 +39,9 @@ try {
   await page.route("**/rest/v1/**", async route => {
     const name = new URL(route.request().url()).pathname.split("/").pop();
     switch (name) {
+      case "innovation_workspace":
+        assert.equal(route.request().postDataJSON().operation, "list");
+        return route.fulfill({ json: [] });
       case "innovation_workflow":
         assert.equal(route.request().postDataJSON().operation, "detail");
         return route.fulfill({ json: { id: projectId, name: "本地验收项目", mentor_id: mentorId, can_submit: true, members: [], stages: [], tasks: [] } });

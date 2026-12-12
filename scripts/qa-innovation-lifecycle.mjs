@@ -176,15 +176,17 @@ try {
   await materials.getByRole("button", { name: "代表小组正式提交" }).click();
   await materials.getByText("第 1 版已提交，状态为待审。").waitFor();
   await materials.getByRole("button", { name: "移除" }).click();
-  await opening.getByText("10 / 10 项已完成").waitFor();
+  await opening.getByText("9 / 10 项已完成").waitFor();
   await snap("02-opening-workspace.png");
 
   // 导师回复开题疑问、审核通过开题材料并确认进入「中期检查」
   await signIn("张涛", "/mentor/projects/" + id + "/opening");
+  assert.ok(await flow.getByRole("button", { name: "确认进入「中期检查」" }).isDisabled());
   await materials.locator("summary").first().click();
   await materials.getByRole("form", { name: "审核阶段材料" }).getByLabel("审核反馈").fill("文献梳理扎实，方案可行，同意开题。");
   await materials.getByRole("form", { name: "审核阶段材料" }).getByRole("button", { name: "通过", exact: true }).click();
   await materials.getByText("第 1 版已通过。").waitFor();
+  await opening.getByText("10 / 10 项已完成").waitFor();
   await flow.getByRole("button", { name: "确认进入「中期检查」" }).click();
   await flow.getByText("已确认进入「中期检查」。").waitFor();
   await materials.getByRole("heading", { name: "阶段材料 · 中期检查" }).waitFor();
@@ -193,12 +195,12 @@ try {
   await midterm.getByRole("button", { name: "配置中期要求" }).click();
   const midForm = midterm.getByRole("form", { name: "配置中期要求" });
   await midForm.getByLabel("中期截止日期").fill("2027-05-20");
-  await midForm.getByLabel("审核导师").selectOption("u2");
-  await midForm.getByLabel("完成规则").selectOption("on_approval");
+  assert.equal(await midForm.getByRole("combobox").count(), 0);
   await midForm.getByLabel("材料清单").fill("中期进展报告\n实验数据汇总");
   await midForm.getByLabel("完成标准").fill("需包含两组对比实验与误差分析");
   await midForm.getByRole("button", { name: "确认并发布" }).click();
   await midterm.getByText("待提交", { exact: true }).waitFor();
+  assert.ok(await flow.getByRole("button", { name: "确认进入「结题评审」" }).isDisabled());
 
   await signIn("李明远", "/student/project/" + id);
   await materials.getByLabel(/选择文件/).setInputFiles([
@@ -214,6 +216,7 @@ try {
 
   // 导师先暂缓进入下一阶段并给反馈，课题保持在「中期检查」；随后审核通过并确认进入「结题评审」
   await signIn("张涛", "/mentor/projects/" + id + "/midterm");
+  assert.ok(await flow.getByRole("button", { name: "确认进入「结题评审」" }).isDisabled());
   await flow.getByLabel("确认意见 / 修改建议").fill("请先等待中期材料审核完成并补充温度对比说明。");
   await flow.getByRole("button", { name: "暂不进入，反馈意见" }).click();
   await flow.getByText("已反馈意见，课题保持在当前阶段。").waitFor();
@@ -230,6 +233,7 @@ try {
   await flow.getByRole("heading", { name: "推进前检查 · 2 项待处理" }).waitFor();
   await flow.getByText("结题材料尚未提交", { exact: true }).waitFor();
   await flow.getByText("结题材料尚未送审", { exact: true }).waitFor();
+  assert.ok(await flow.getByRole("button", { name: "确认进入「成果沉淀」" }).isDisabled());
   await flow.getByRole("button", { name: "查看阶段材料" }).click();
   assert.equal(await materials.evaluate(el => el === document.activeElement), true);
 

@@ -46,10 +46,10 @@ async function localRequest(user, operation, projectId, entry, file) {
     const store = tx.objectStore("projects");
     const blobs = tx.objectStore("blobs");
     const project = await read(store.get(projectId));
-    const mentor = user.role === "mentor" && project?.mentor_id === user.id;
+    const mentor = canReview(project, user);
     const member = project && isMember(project, user);
     const manages = mentor || ["admin", "super_admin"].includes(user.role);
-    if (!project || !(member || manages || canReview(project, "midterm", user))) throw new Error("无法访问此课题。");
+    if (!project || !(member || manages)) throw new Error("无法访问此课题。");
     const rows = project.workspace_entries ?? seedEntries(project);
     if (operation === "list") return rows;
     const index = rows.findIndex(row => row.id === entry.id);

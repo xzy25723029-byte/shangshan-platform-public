@@ -15,33 +15,16 @@ const call = innovationApi(useAuthStore().user);
 const midterm = computed(() => props.project.stages.find((stage) => stage.kind === "midterm"));
 const customMilestones = computed(() => props.project.stages.filter((item) => item.kind === "milestone"));
 const milestoneStatuses = { planned: "待开始", in_progress: "进行中", completed: "已完成" };
-const midtermStatuses = { ...milestoneStatuses, planned: "待提交", draft: "草稿 · 待确认", awaiting_review: "待审核", needs_revision: "请再想想" };
+const midtermStatuses = { ...milestoneStatuses, planned: "待提交", draft: "草稿 · 待确认", awaiting_review: "待审核", needs_revision: "请再想想", needs_resubmission: "待重新提交" };
 const statusBadge = { completed: "ok", awaiting_review: "info", needs_revision: "warm", draft: "warm" };
-const completionRules = { on_submission: "材料交齐即完成", on_approval: "材料交齐且审核通过" };
 const timeline = computed(() => props.project.stages.filter((stage) => stage.published_at).map((stage) => ({
   id: stage.id, name: stage.name, date: stage.due_date || "待定",
   state: stage.status === "completed" ? "done" : stage.status === "planned" ? "" : "current",
 })));
 const editing = ref("");
 const form = ref(null);
-const mentors = ref([]);
-const loadingMentors = ref(false);
-const mentorsError = ref("");
 const saving = ref(false);
 const actionError = ref("");
-
-async function loadMentors() {
-  loadingMentors.value = true;
-  mentorsError.value = "";
-  try {
-    const directory = await call("directory");
-    mentors.value = directory.people.filter((user) => user.role === "mentor");
-  } catch (error) {
-    mentorsError.value = error.message;
-  } finally {
-    loadingMentors.value = false;
-  }
-}
 
 function edit(kind, stage) {
   actionError.value = "";
@@ -53,11 +36,8 @@ function edit(kind, stage) {
     due_date: stage?.due_date || "",
     status: stage?.milestone_status || "planned",
     materials: stage?.materials?.join("\n") || "",
-    reviewer_id: stage?.reviewer_id || props.project.mentor_id || "",
-    completion_rule: stage?.completion_rule || "on_approval",
     criteria: stage?.criteria || "",
   };
-  if (kind === "midterm") void loadMentors();
 }
 
 async function save(operation, payload) {
@@ -80,6 +60,8 @@ async function saveStage(event) {
   const kind = editing.value;
   const values = { ...form.value };
   if (kind === "midterm") {
+    values.reviewer_id = props.project.mentor_id;
+    values.completion_rule = "on_approval";
     values.materials = values.materials.split("\n").map((name) => name.trim()).filter(Boolean);
     values.publish = event.submitter?.value === "publish";
   }
@@ -106,8 +88,8 @@ async function saveStage(event) {
     <template v-else>
       <dl class="innovation-facts midterm-facts">
         <div><dt>截止日期</dt><dd>{{ midterm.due_date || "待确认" }}<span v-if="midterm.overdue" class="overdue"> · 已过截止日</span></dd></div>
-        <div><dt>审核人</dt><dd>{{ midterm.reviewer_name || "待确认" }}</dd></div>
-        <div><dt>完成方式</dt><dd>{{ completionRules[midterm.completion_rule] || "待确认" }}</dd></div>
+        <div><dt>审核人</dt><dd>{{ project.mentor_name }}（指导导师）</dd></div>
+        <div><dt>完成方式</dt><dd>最新正式提交经指导导师审核通过</dd></div>
       </dl>
       <div class="midterm-columns">
         <div>
@@ -125,22 +107,10 @@ async function saveStage(event) {
     </template>
 
     <form v-if="editing === 'midterm'" class="innovation-form midterm-form" aria-label="配置中期要求" @submit.prevent="saveStage">
-      <p v-if="mentorsError" class="ic-alert" role="alert">{{ mentorsError }} <button type="button" class="text-link" @click="loadMentors">重试</button></p>
-      <fieldset :disabled="saving || loadingMentors || !!mentorsError">
+      <fieldset :disabled="saving">
         <div class="innovation-fields">
           <label>中期截止日期 <input v-model="form.due_date" type="date" /></label>
-          <label>审核导师
-            <select v-model="form.reviewer_id">
-              <option value="">待确认</option>
-              <option v-for="mentor in mentors" :key="mentor.id" :value="mentor.id">{{ mentor.name }}</option>
-            </select>
-          </label>
-          <label>完成规则
-            <select v-model="form.completion_rule">
-              <option value="">待确认</option>
-              <option v-for="(label, rule) in completionRules" :key="rule" :value="rule">{{ label }}</option>
-            </select>
-          </label>
+          <p>最新正式提交须由指导导师 {{ project.mentor_name }} 审核通过。</p>
         </div>
         <label>材料清单 <textarea v-model="form.materials" rows="4" placeholder="每行一项材料，例如：&#10;中期进展报告&#10;实验原始数据包&#10;中期答辩 PPT" /></label>
         <label>完成标准 <textarea v-model.trim="form.criteria" maxlength="3000" rows="3" placeholder="说明评审关注的核心数据、实验进度与格式要求" /></label>

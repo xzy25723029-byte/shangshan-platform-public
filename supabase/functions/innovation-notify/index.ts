@@ -181,14 +181,6 @@ serve(async (req) => {
     if (!allowed) return json({ error: "无权发送该项目的通知" }, 403);
     if (!submission) return json({ error: "提交版本不存在" }, 404);
 
-    let reviewerId = project.mentor_id;
-    if (stageId === "midterm") {
-      const { data: requirement, error } = await supabase.from("project_stages")
-        .select("reviewer_id").eq("project_id", projectId).eq("kind", "midterm")
-        .not("published_at", "is", null).maybeSingle();
-      if (error) return json({ error: "读取阶段审核人失败" }, 500);
-      reviewerId = requirement?.reviewer_id ?? reviewerId;
-    }
     if (event === "reviewed" && submission.status === "pending") {
       return json({ error: "该版本尚未审核" }, 409);
     }
@@ -211,7 +203,7 @@ serve(async (req) => {
     let receiverIds: string[] = [];
     if (event === "submitted") {
       // 学生提交/重交 → 阶段审核导师
-      if (reviewerId) receiverIds = [reviewerId];
+      if (project.mentor_id) receiverIds = [project.mentor_id];
     } else {
       // 导师通过/退回 → 项目全部成员（负责人 + 成员表）
       const { data: members, error: memberError } = await supabase

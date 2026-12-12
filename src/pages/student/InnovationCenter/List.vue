@@ -3,7 +3,7 @@ import { computed, ref, onMounted } from "vue";
 import { useRouter } from "vue-router";
 import { innovationApi } from "../../../api/innovation";
 import { useAuthStore } from "../../../stores/auth";
-import { PHASES, CLOSED, phaseIndex, phaseName, formatTime } from "../../../features/projects/lifecycle";
+import { PHASES, CLOSED, phaseStepState, phaseName, formatTime } from "../../../features/projects/lifecycle";
 import ProjectSetupForm from "../../../components/project/ProjectSetupForm.vue";
 import { ArrowRight, Plus, MagnifyingGlass, EnvelopeSimple, UsersThree, Clock, CheckCircle } from "@/icons";
 import "../../../styles/innovation.css";
@@ -63,12 +63,6 @@ async function respond(invite, accept) {
 async function created(id) {
   creating.value = false;
   await router.push(`${base.value}/${id}`);
-}
-
-function stepState(projectPhase, index) {
-  const cur = phaseIndex(projectPhase || "initiation");
-  if (projectPhase === CLOSED || index < cur) return "done";
-  return index === cur ? "current" : "";
 }
 
 onMounted(loadProjects);
@@ -172,7 +166,7 @@ onMounted(loadProjects);
         <p>{{ p.abstract || "暂无课题摘要，进入课题后可继续补充完善。" }}</p>
 
         <div class="pc-track" aria-label="阶段进度">
-          <span v-for="(ph, idx) in PHASES" :key="ph.key" :class="stepState(p.phase, idx)">
+          <span v-for="ph in PHASES" :key="ph.key" :class="phaseStepState(p, ph)">
             <i />{{ ph.name }}
           </span>
         </div>

@@ -37,12 +37,9 @@ const latestByStage = computed(() => {
   }
   return latest;
 });
-function reviewerFor(entry) {
-  const assigned = entry.stage_id === "midterm" && midterm.value?.reviewer_id;
-  return user.role === "mentor" && user.id === (assigned || props.project.mentor_id);
-}
+const isProjectMentor = computed(() => user.role === "mentor" && user.id === props.project.mentor_id);
 function canReview(entry) {
-  return reviewerFor(entry) && entry.status === "pending" && latestByStage.value[entry.stage_id]?.id === entry.id;
+  return isProjectMentor.value && entry.status === "pending" && latestByStage.value[entry.stage_id]?.id === entry.id;
 }
 const chosen = ref([]);
 const queue = ref([]);
@@ -136,6 +133,10 @@ async function refresh() {
   }
 }
 void refresh();
+watch(() => props.project.stage_reviews?.[stage.value], latest => {
+  const shown = latestByStage.value[stage.value];
+  if (latest?.id !== shown?.id || latest?.status !== shown?.status) void refresh();
+});
 function refreshProjectAndFiles() {
   notice.value = "已同步最新材料与版本。";
   emit("changed");
@@ -357,7 +358,7 @@ async function download(file) {
         </ul>
         <p v-if="entry.review_feedback" class="feedback" :class="entry.status">审核反馈：{{ entry.review_feedback }}</p>
         <StageAssessment
-          v-if="reviewerFor(entry) && (entry.assessment || canReview(entry))"
+          v-if="isProjectMentor && (entry.assessment || canReview(entry))"
           :entry="entry"
           :can-generate="canReview(entry)"
         />

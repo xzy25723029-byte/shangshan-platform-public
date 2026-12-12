@@ -4,7 +4,7 @@
 
 ## 正式环境接入
 
-沿用团队 Supabase、最新的 `storage-signed` 和 `innovation-assess` 函数及其私有桶 `shangshan-files`。依次应用仓库迁移至 `0012_stage_submission_note.sql` 后，按现有项目配置启用正式模式。未配置云端时，默认演示模式在 IndexedDB 中保存原始文件和版本，仅同一浏览器可见。
+沿用团队 Supabase、最新的 `storage-signed` 和 `innovation-assess` 函数及其私有桶 `shangshan-files`。依次应用仓库迁移至 `0014_stage_approval_gate.sql` 后，按现有项目配置启用正式模式。未配置云端时，默认演示模式在 IndexedDB 中保存原始文件和版本，仅同一浏览器可见。
 
 上传签名、传输文件、登记草稿、正式提交是独立步骤。签名时校验项目成员与当前阶段。登记草稿及正式提交时再次校验当前阶段。正式提交再次核实全部文件，按项目和阶段在同一事务中分配版本、绑定文件、生成待审记录。相同提交 ID 和同一组文件可安全重试。正式提交成功后，前端使用数据库返回的提交编号调用 `innovation-notify`，由服务端向该阶段的审核导师发送企业微信提醒。通知独立于提交结果，学生可立即查看待审版本。
 
@@ -19,7 +19,7 @@
 | 导师待审与通知落点 | 进入导师端「大创管理」的「待审阶段材料」，或打开 `/#/mentor/projects/{projectId}/{stageId}?submission={submissionId}`，可查看附件并审核对应版本。 |
 | 学生通知落点 | `/#/student/project/{projectId}?stage={stageId}&submission={submissionId}` 可选中阶段并展开该次提交。 |
 
-中期要求发布后，由该阶段指定的导师审核。其余阶段由项目指导导师审核。学生通过「阶段材料」勾选附件，为每项中期要求选择对应文件。提交保存当时的完成标准、清单和附件映射，导师退回时填写补充意见。重交生成新版本，原附件和反馈仍可按版本查阅。
+开题、中期和结题均由项目指导导师审核。学生通过「阶段材料」勾选附件，为每项已发布的中期要求选择对应文件。最新正式版本审核通过后，指导导师可确认进入下一阶段。退回时填写补充意见，重交后新版本重新待审。每版的清单、附件和反馈均可查阅。
 
 ## 本地验收
 
@@ -27,4 +27,4 @@
 
 运行 `node scripts/qa-stage-notification.mjs` 可验证正式模式的通知流程。脚本启动临时本地站点，模拟提交失败、通知成功和通知失败，检查请求内容与页面上的待审版本。
 
-对静态演示运行 `npm run build` 和 `node scripts/qa-innovation-integration.mjs`。脚本启动本地预览，验证历史数据升级、课题建档、分配、看板及学生和导师退回重交的全过程。数据库迁移至 0009 后，可用 `psql -X -v ON_ERROR_STOP=1 -f scripts/test-innovation-management.sql` 验证正式数据库权限与版本规则。
+对静态演示运行 `npm run build` 和 `node scripts/qa-innovation-integration.mjs`。脚本启动本地预览，验证历史数据升级、课题建档、分配、看板及学生和导师退回重交的全过程。数据库迁移至 0014 后，可用 `psql -X -v ON_ERROR_STOP=1 -f scripts/test-innovation-management.sql` 验证数据库权限、版本规则和阶段推进约束。

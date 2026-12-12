@@ -9,7 +9,8 @@ const base = (process.env.BASE_URL || server.resolvedUrls.local[0]).replace(/\/$
 let browser;
 try {
   browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined });
-  const page = await browser.newPage();
+  const context = await browser.newContext();
+  const page = await context.newPage();
   page.setDefaultTimeout(10000);
   const errors = [];
   page.on("pageerror", error => errors.push(error.message));
@@ -76,8 +77,7 @@ try {
   await button("配置中期要求").click();
   const config = page.getByRole("form", { name: "配置中期要求" });
   await config.getByLabel("中期截止日期").fill("2027-02-01");
-  await config.getByLabel("审核导师").selectOption("u2");
-  await config.getByLabel("完成规则").selectOption("on_approval");
+  assert.equal(await config.getByRole("combobox").count(), 0);
   await config.getByLabel("材料清单").fill("研究报告");
   await config.getByLabel("完成标准").fill("说明测试方法");
   await button("确认并发布").click();
@@ -91,11 +91,37 @@ try {
   await taskBoard.getByRole("heading", { name: "核对报告" }).waitFor();
 
   const flow = page.getByRole("region", { name: "课题全流程" });
+  const studentPath = "/student/project/" + id;
   await flow.getByRole("button", { name: "确认进入「开题」" }).click();
+  await panel.getByRole("heading", { name: "阶段材料 · 开题" }).waitFor();
+  await signIn("李明远", studentPath);
+  await panel.getByLabel("选择文件").setInputFiles({ name: "开题.txt", mimeType: "text/plain", buffer: Buffer.from("opening") });
+  await button("代表小组正式提交").click();
+  await panel.getByText("第 1 版已提交，状态为待审。").waitFor();
+  await signIn("张涛", "/mentor/projects/" + id + "/opening");
+  await panel.locator("summary").first().click();
+  await panel.getByRole("button", { name: "通过", exact: true }).click();
   await flow.getByRole("button", { name: "确认进入「中期检查」" }).click();
   await panel.getByRole("heading", { name: "阶段材料 · 中期检查" }).waitFor();
 
-  const studentPath = "/student/project/" + id;
+  // Existing browser projects can still contain the retired submit-only rule.
+  await page.evaluate(id => new Promise((resolve, reject) => {
+    const open = indexedDB.open("ss-stage-materials");
+    open.onsuccess = () => {
+      const db = open.result;
+      const tx = db.transaction("projects", "readwrite");
+      const store = tx.objectStore("projects");
+      const read = store.get(id);
+      read.onsuccess = () => {
+        const project = read.result;
+        project.stages.find(s => s.kind === "midterm").completion_rule = "on_submission";
+        store.put(project);
+      };
+      tx.oncomplete = () => { db.close(); resolve(); };
+      tx.onabort = () => reject(tx.error);
+    };
+    open.onerror = () => reject(open.error);
+  }), id);
   await signIn("李明远", "/student/project");
   await page.getByRole("article").filter({ hasText: title }).getByRole("link", { name: "进入课题" }).click();
   await taskBoard.getByLabel("核对报告的任务状态").selectOption("done");
@@ -123,6 +149,7 @@ try {
   await review.getByLabel("审核反馈").fill("请补充样本数量");
   await review.getByRole("button", { name: "退回补充" }).click();
   await panel.getByText("第 1 版已退回。").waitFor();
+  assert.ok(await flow.getByRole("button", { name: "确认进入「结题评审」" }).isDisabled());
 
   await signIn("李明远", studentPath + "?stage=midterm&submission=" + firstPath.split("=")[1]);
   await panel.locator("details[open]").getByText("审核反馈：请补充样本数量").waitFor();
@@ -134,6 +161,7 @@ try {
   await signIn("张涛", "/mentor/projects");
   assert.equal(await queue.getByRole("link", { name: /第 1 版/ }).count(), 0);
   await queue.getByRole("link", { name: new RegExp(title + ".*第 2 版") }).click();
+  assert.ok(await flow.getByRole("button", { name: "确认进入「结题评审」" }).isDisabled());
   await review.getByRole("button", { name: "通过", exact: true }).click();
   await midterm.getByText("已完成", { exact: true }).waitFor();
   await page.goto(base + "/#" + firstPath);
@@ -148,6 +176,28 @@ try {
   await page.getByRole("article").filter({ hasText: title }).getByRole("link", { name: "进入课题" }).click();
   await midterm.getByText("已完成", { exact: true }).waitFor();
   await button("分配课题成员").waitFor();
+  // A mentor tab showing the approved version must recheck when a student submits a newer one.
+  await signIn("张涛", "/mentor/projects/" + id);
+  const confirmFinal = flow.getByRole("button", { name: "确认进入「结题评审」" });
+  await confirmFinal.waitFor();
+  assert.ok(await confirmFinal.isEnabled());
+  const student = await context.newPage();
+  await student.goto(base);
+  await student.evaluate(() => localStorage.removeItem("ss_session"));
+  await student.goto("about:blank");
+  await student.goto(base + "/#" + studentPath);
+  await student.locator(".demo-item").filter({ hasText: "李明远" }).click();
+  const studentPanel = student.getByRole("region", { name: "阶段材料" });
+  await studentPanel.getByLabel("选择文件").setInputFiles({ name: "补充.txt", mimeType: "text/plain", buffer: Buffer.from("v3") });
+  await studentPanel.getByRole("button", { name: "上传文件" }).click();
+  await studentPanel.getByLabel("研究报告对应附件").selectOption({ label: "补充.txt" });
+  await studentPanel.getByRole("button", { name: "代表小组正式提交" }).click();
+  await studentPanel.getByText("第 3 版已提交，状态为待审。").waitFor();
+  await confirmFinal.click();
+  await flow.getByText("当前阶段的最新正式提交须经指导导师审核通过。", { exact: true }).waitFor();
+  await midterm.getByText("待审核", { exact: true }).waitFor();
+  assert.ok(await confirmFinal.isDisabled());
+  await student.close();
   assert.deepEqual(errors, []);
   console.log("PASS · 旧演示附件升级、建档分配、阶段要求、看板、登录后打开指定版本、退回重交、历史下载及待审清空");
 } finally {
