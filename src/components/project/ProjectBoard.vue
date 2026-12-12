@@ -2,6 +2,7 @@
 import { computed, ref } from "vue";
 import { innovationApi } from "../../api/innovation";
 import { useAuthStore } from "../../stores/auth";
+import { SquaresFour, Plus } from "@/icons";
 
 const props = defineProps({ project: { type: Object, required: true } });
 const emit = defineEmits(["changed"]);
@@ -59,9 +60,12 @@ async function changeStatus(task, event) {
 
 <template>
   <section class="card innovation-card" aria-label="任务看板">
-    <header class="innovation-toolbar">
-      <h2>任务看板</h2>
-      <button v-if="project.can_manage && !form" type="button" class="btn ghost" @click="edit()">新建任务</button>
+    <header class="ic-section-head">
+      <div>
+        <h2><SquaresFour :size="18" />任务看板</h2>
+        <p>拆解阶段具体行动项，责任到人、清晰推进。</p>
+      </div>
+      <button v-if="project.can_manage && !form" type="button" class="btn ghost small" @click="edit()"><Plus :size="14" />新建任务</button>
     </header>
     <form v-if="form" class="innovation-form" aria-label="编辑任务" @submit.prevent="saveTask">
       <fieldset :disabled="saving">
@@ -94,7 +98,7 @@ async function changeStatus(task, event) {
     </form>
     <p v-if="actionError" role="alert">{{ actionError }}</p>
     <div class="innovation-board">
-      <section v-for="column in columns" :key="column.status" class="innovation-column">
+      <section v-for="column in columns" :key="column.status" class="innovation-column" :data-status="column.status">
         <h3>{{ column.name }} <small>{{ column.tasks.length }}</small></h3>
         <p v-if="!column.tasks.length">暂无任务</p>
         <article v-for="task in column.tasks" :key="task.id" class="innovation-task">

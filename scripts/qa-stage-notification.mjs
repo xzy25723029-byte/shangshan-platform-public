@@ -7,6 +7,7 @@ import { createServer } from "vite";
 const projectId = randomUUID();
 const mentorId = randomUUID();
 let allowReview = false;
+const noteText = "开题报告已附上。\n第二页是项目计划。";
 const drafts = ["开题报告.pdf", "修订稿.pdf"].map(file_name => ({ id: randomUUID(), file_name }));
 const history = [];
 const notices = [];
@@ -41,6 +42,9 @@ try {
       case "innovation_workflow":
         assert.equal(route.request().postDataJSON().operation, "detail");
         return route.fulfill({ json: { id: projectId, name: "本地验收项目", mentor_id: mentorId, can_submit: true, members: [], stages: [], tasks: [] } });
+      case "innovation_lifecycle":
+        assert.equal(route.request().postDataJSON().operation, "detail");
+        return route.fulfill({ json: { phase: "opening", phase_dates: {}, phase_log: [], phase_request: null, invitations: [], discussions: [], achievements: [], stage_reviews: {}, opening: { revision: 0 } } });
       case "project_stage_files":
         return route.fulfill({ json: drafts });
       case "project_stage_submissions": {
@@ -60,7 +64,7 @@ try {
         const row = {
           id: args.p_id, project_id: args.p_project, stage_id: args.p_stage,
           status: "pending", version: history.length + 1, submitted_at: new Date().toISOString(),
-          submitter_name: "测试学生", files: drafts.splice(fileIndex, 1),
+          submitter_name: "测试学生", files: drafts.splice(fileIndex, 1), submission_note: args.p_note || "",
         };
         history.unshift(row);
         return route.fulfill({ json: row });
@@ -74,13 +78,58 @@ try {
     if (notices.length === 1) return route.fulfill({ json: { ok: true, notified: 1 } });
     return route.fulfill({ status: 502, json: { error: "测试通知失败" } });
   });
+  const questions = [];
+  let rejectQuestion = true;
+  await page.route("**/functions/v1/innovation-qa", route => {
+    if (rejectQuestion) return route.fulfill({ status: 502, json: { error: "问答服务暂时不可用" } });
+    questions.push(route.request().postDataJSON());
+    return route.fulfill({ json: { reply: "请核对开题材料。" } });
+  });
+  await page.route("**/functions/v1/innovation-assess", route => {
+    const body = route.request().postDataJSON();
+    if (body.mode === "draft") {
+      assert.deepEqual(body, { mode: "draft", projectId, stage: "opening", fileIds: [drafts[0].id], note: noteText });
+      return route.fulfill({ json: { ok: true, assessment: "草稿中缺少进度安排。" } });
+    }
+    assert.deepEqual(body, { submissionId: history[0].id });
+    history[0].assessment = "请核对第 2 版的进度安排。";
+    return route.fulfill({ json: { ok: true, assessment: history[0].assessment } });
+  });
 
   await page.goto(server.resolvedUrls.local[0] + "#/student/project/" + projectId + "?stage=opening");
   const panel = page.getByRole("region", { name: "阶段材料" });
   const submit = panel.getByRole("button", { name: "代表小组正式提交" });
+  const assistant = page.getByRole("region", { name: "课题 AI 助手" });
+  const question = assistant.getByRole("textbox", { name: "向 AI 助手提问" });
+  await question.fill("材料准备好了吗？");
+  await assistant.getByRole("button", { name: "发送课题问题" }).click();
+  await assistant.getByRole("alert").filter({ hasText: "问答服务暂时不可用" }).waitFor();
+  assert.equal(await question.inputValue(), "材料准备好了吗？");
+  rejectQuestion = false;
+  for (const [index, text] of ["材料准备好了吗？", "需要补充什么？"].entries()) {
+    await question.fill(text);
+    await assistant.getByRole("button", { name: "发送课题问题" }).click();
+    await assistant.getByText("课题助手", { exact: true }).nth(index).waitFor();
+  }
+  assert.deepEqual(questions, [
+    { projectId, question: "材料准备好了吗？", history: [] },
+    { projectId, question: "需要补充什么？", history: [
+      { role: "user", content: "材料准备好了吗？" }, { role: "assistant", content: "请核对开题材料。" },
+    ] },
+  ]);
+  const check = panel.getByRole("button", { name: "帮我检查" });
+  await check.click();
+  await panel.getByText("请上传并勾选本次提交的附件。").waitFor();
   await panel.getByRole("checkbox", { name: "开题报告.pdf" }).check();
+  const noteField = panel.getByLabel(/提交说明/);
+  await noteField.fill(noteText);
+  await check.click();
+  await panel.getByText("草稿中缺少进度安排。").waitFor();
+  assert.equal(history.length, 0);
+  assert.deepEqual(notices, []);
   await submit.click();
   await panel.getByRole("alert").filter({ hasText: "材料提交失败" }).waitFor();
+  assert.equal(await noteField.inputValue(), noteText);
   assert.deepEqual(notices, []);
   rejectSubmission = false;
 
@@ -92,6 +141,8 @@ try {
     ]);
     assert.equal(notification.status(), version === 1 ? 200 : 502);
     await panel.getByText("第 " + version + " 版已提交，状态为待审。").waitFor();
+    assert.equal(history[0].submission_note, version === 1 ? noteText : "");
+    assert.equal(await noteField.inputValue(), "");
     await panel.locator("summary").filter({ hasText: "第 " + version + " 版 · 待审" }).waitFor();
     assert.equal(notices.length, version);
     assert.deepEqual(notices[version - 1], {
@@ -104,6 +155,16 @@ try {
   await page.goto("about:blank");
   await page.goto(server.resolvedUrls.local[0] + "#/mentor/projects/" + projectId + "/opening?submission=" + history[0].id);
   const review = panel.getByRole("form", { name: "审核阶段材料" });
+  const preReview = panel.locator("details.assessment");
+  assert.equal(await preReview.getAttribute("open"), null);
+  await preReview.locator("summary").click();
+  await preReview.getByRole("button", { name: "生成预审要点" }).click();
+  await preReview.getByText("请核对第 2 版的进度安排。").waitFor();
+  assert.equal(await review.getByLabel("审核反馈").inputValue(), "");
+  assert.equal(history[0].status, "pending");
+  await page.reload();
+  await preReview.locator("summary").click();
+  await preReview.getByText("请核对第 2 版的进度安排。").waitFor();
   await review.getByLabel("审核反馈").fill("请补充图表");
   await review.getByRole("button", { name: "退回补充" }).click();
   await panel.getByText("提交已更新或无审核权限，请刷新。").waitFor();
@@ -116,7 +177,7 @@ try {
   assert.equal(reviewNotice.status(), 502);
   await panel.getByText("第 2 版已退回。").waitFor();
   assert.deepEqual(notices[2], { event: "reviewed", projectId, stageId: "opening", submissionId: history[0].id });
-  console.log("PASS · 提交和审核成功后发送对应版本的通知，失败的写入不触发通知，通知失败保留提交和审核结果");
+  console.log("PASS · 草稿自查、按版本读取预审要点、导师人工审核、课题问答与重试、提交和审核通知");
 } finally {
   await browser?.close();
   await server.close();

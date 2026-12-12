@@ -1,9 +1,26 @@
 import { read, transaction } from "../projects/demo-db";
-import { isMember, canReview } from "../projects/demo";
+import { isMember, canReview, assertStageOpen } from "../projects/demo";
 
 function canReadFiles(project, stage, user) {
   return isMember(project, user) || canReview(project, stage, user) ||
     (user?.role === "mentor" && project?.mentor_id === user.id);
+}
+
+export function attachmentSummary(files) {
+  return `演示模式仅核对附件清单。共 ${files.length} 份：${files.map(f => f.file_name).join("、")}。请对照阶段要求核对正文与支撑材料。`;
+}
+
+export async function assessSubmission(entry, user) {
+  return transaction(["projects", "submissions", "files"], "readwrite", async tx => {
+    const store = tx.objectStore("submissions");
+    const row = await read(store.get(entry.id));
+    const project = row && await read(tx.objectStore("projects").get(row.project_id));
+    if (!row || !canReview(project, row.stage_id, user)) throw new Error("无权预审此版本。");
+    const files = await read(tx.objectStore("files").index("stage").getAll([row.project_id, row.stage_id]));
+    row.assessment = attachmentSummary(files.filter(file => file.submission_id === row.id));
+    store.put(row);
+    return row.assessment;
+  });
 }
 export async function uploadStageFile(projectId, stage, { id, file }, user, onProgress) {
   await transaction(["projects", "files", "blobs"], "readwrite", async tx => {
@@ -11,6 +28,7 @@ export async function uploadStageFile(projectId, stage, { id, file }, user, onPr
     if (!isMember(project, user)) throw new Error("仅项目学生可上传材料。");
     const files = tx.objectStore("files");
     if (await read(files.get(id))) return;
+    assertStageOpen(project, stage);
     tx.objectStore("blobs").add(file, id);
     files.add({ id, project_id: projectId, stage_id: stage, uploaded_by: user.id,
       uploaded_at: new Date().toISOString(), file_name: file.name, file_path: "demo/" + id, submission_id: null });
@@ -21,16 +39,17 @@ export async function getStageMaterials(projectId, stage, user) {
   return transaction(["projects", "files", "submissions"], "readonly", async tx => {
     const project = await read(tx.objectStore("projects").get(projectId));
     const student = isMember(project, user);
-    if (!canReadFiles(project, stage, user)) throw new Error("无权查看此阶段。");
-    const key = [projectId, stage];
+    const key = window.IDBKeyRange.bound([projectId], [projectId, []]);
     const [files, history] = await Promise.all(["files", "submissions"]
       .map(name => read(tx.objectStore(name).index("stage").getAll(key))));
-    return { drafts: student ? files.filter(f => !f.submission_id) : [],
-      history: history.sort((a,b) => b.version - a.version)
+    return { drafts: student ? files.filter(f => !f.submission_id && f.stage_id === stage && project.phase === stage) : [],
+      history: history.filter(s => canReadFiles(project, s.stage_id, user))
+        .sort((a,b) => b.submitted_at.localeCompare(a.submitted_at) || b.version - a.version)
         .map(s => ({ ...s, files: files.filter(f => f.submission_id === s.id) })) };
   });
 }
-export async function submitStageMaterials(projectId, stage, id, fileIds, user, requirement) {
+export async function submitStageMaterials(projectId, stage, id, fileIds, user, requirement, note = "") {
+  if (note.length > 3000) throw new Error("提交说明最多可填写 3000 字。");
   return transaction(["projects", "files", "submissions"], "readwrite", async tx => {
     const project = await read(tx.objectStore("projects").get(projectId));
     if (!isMember(project, user) || !fileIds.length) throw new Error("请选择本项目的已上传材料。");
@@ -39,7 +58,7 @@ export async function submitStageMaterials(projectId, stage, id, fileIds, user, 
     const existing = await read(submissions.get(id));
     const chosen = await Promise.all(fileIds.map(key => read(files.get(key))));
     if (existing && existing.project_id === projectId && existing.stage_id === stage
-      && existing.submitted_by === user.id && chosen.every(f => f?.submission_id === id)
+      && existing.submitted_by === user.id && (existing.submission_note || "") === note && chosen.every(f => f?.submission_id === id)
       && existing.fileIds.length === fileIds.length && new Set(fileIds).size === fileIds.length
       && existing.requirement_snapshot?.revision === requirement?.revision
       && Object.keys(existing.requirement_files || {}).length === Object.keys(requirement?.files || {}).length
@@ -49,11 +68,13 @@ export async function submitStageMaterials(projectId, stage, id, fileIds, user, 
       throw new Error("材料已变更，请刷新后重新选择。");
     }
     const config = stage === "midterm" ? project.stages.find(s => s.kind === "midterm" && s.published_at) : null;
+    assertStageOpen(project, stage);
     if (config?.revision !== requirement?.revision) throw new Error("阶段要求已更新，请刷新。");
     if (config && (Object.keys(requirement.files).length !== config.materials.length ||
       config.materials.some(label => !fileIds.includes(requirement.files[label])))) throw new Error("请为每项要求选择本次附件。");
     const versions = await read(submissions.index("stage").getAll([projectId, stage]));
     const entry = { id, project_id: projectId, stage_id: stage, submitted_by: user.id, submitter_name: user.name,
+      submission_note: note,
       version: versions.reduce((max, s) => Math.max(max, s.version), 0) + 1,
       submitted_at: new Date().toISOString(), status: "pending", requirement_snapshot: config || null, requirement_files: requirement?.files || null, fileIds };
     submissions.add(entry);

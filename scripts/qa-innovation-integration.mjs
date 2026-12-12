@@ -90,6 +90,11 @@ try {
   await button("保存任务").click();
   await taskBoard.getByRole("heading", { name: "核对报告" }).waitFor();
 
+  const flow = page.getByRole("region", { name: "课题全流程" });
+  await flow.getByRole("button", { name: "确认进入「开题」" }).click();
+  await flow.getByRole("button", { name: "确认进入「中期检查」" }).click();
+  await panel.getByRole("heading", { name: "阶段材料 · 中期检查" }).waitFor();
+
   const studentPath = "/student/project/" + id;
   await signIn("李明远", "/student/project");
   await page.getByRole("article").filter({ hasText: title }).getByRole("link", { name: "进入课题" }).click();
@@ -120,6 +125,10 @@ try {
   await panel.getByText("第 1 版已退回。").waitFor();
 
   await signIn("李明远", studentPath + "?stage=midterm&submission=" + firstPath.split("=")[1]);
+  await panel.locator("details[open]").getByText("审核反馈：请补充样本数量").waitFor();
+  await flow.getByText("中期材料需修改后重交", { exact: true }).waitFor();
+  await panel.locator("details[open] > summary").click();
+  await flow.getByRole("button", { name: "查看退回反馈" }).click();
   await panel.locator("details[open]").getByText("审核反馈：请补充样本数量").waitFor();
   await submit(2, "修订.txt", "second version");
   await signIn("张涛", "/mentor/projects");

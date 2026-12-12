@@ -1,4 +1,4 @@
--- Run after migrations 0001–0009 on a local Supabase database as the fixture owner.
+-- Run after 0009 or later. On 0011+, also exercise mentor-controlled phase changes.
 begin;
 set local plpgsql.check_asserts = on;
 do $test$
@@ -18,6 +18,7 @@ declare
   mapping jsonb;
   row_data public.project_stage_submissions;
   detail jsonb;
+  phase_guard boolean := to_regprocedure('public.can_upload_stage_materials(uuid,text)') is not null;
 begin
   insert into auth.users(id) values (owner_uid), (member_uid), (mentor_uid), (reviewer_uid);
   insert into public.profiles(id, real_name, role, status) values
@@ -40,9 +41,82 @@ begin
     'stage_id',stage,'name','提交附件','assignee_id',member_uid,'status','todo'));
 
   perform set_config('request.jwt.claim.sub',member_uid::text,true);
+  if to_regprocedure('public.innovation_workspace(text,jsonb)') is not null then
+    args := jsonb_build_object('project_id',project,'id',file_one,'kind','resource','title','实验数据',
+      'revision',0,'file_name','test.csv','file_content','YWJj');
+    perform public.innovation_workspace('save',args);
+    perform set_config('request.jwt.claim.sub',mentor_uid::text,true);
+    detail := public.innovation_workspace('list',args)->0;
+    assert detail->>'file_name'='test.csv' and detail->>'revision'='1' and not(detail ? 'file_content');
+    assert public.innovation_workspace('download',args) = '"YWJj"'::jsonb;
+    perform public.innovation_workspace('save',(args - 'file_content') || '{"revision":1,"title":"实验附件"}');
+    assert public.innovation_workspace('download',args) = '"YWJj"'::jsonb;
+    begin
+      perform public.innovation_workspace('remove',args || '{"revision":1}');
+      raise exception 'Stale revision accepted';
+    exception when raise_exception then
+      if sqlerrm <> '记录已变化，请刷新记录后再编辑。' then raise; end if;
+    end;
+    perform set_config('request.jwt.claim.sub',reviewer_uid::text,true);
+    begin
+      perform public.innovation_workspace('remove',args || '{"revision":2}');
+      raise exception 'External reviewer changed a resource';
+    exception when insufficient_privilege then null;
+    end;
+    perform set_config('request.jwt.claim.sub',member_uid::text,true);
+    perform public.innovation_workspace('remove',args || '{"revision":2}');
+    assert public.innovation_workspace('list',args)='[]'::jsonb;
+    begin
+      perform public.innovation_workspace('download',args);
+      raise exception 'Removed file still available';
+    exception when raise_exception then
+      if sqlerrm <> '这条资料还没有附件。' then raise; end if;
+    end;
+    begin
+      perform public.innovation_workspace('save',(args - 'file_content') || '{"kind":"advice","body":"建议"}');
+      raise exception 'Student published mentor advice';
+    exception when insufficient_privilege then null;
+    end;
+    args := jsonb_build_object('project_id',project,'id',file_one,'kind','advice','body','核对采样日期','revision',0);
+    perform set_config('request.jwt.claim.sub',mentor_uid::text,true);
+    perform public.innovation_workspace('save',args);
+    perform set_config('request.jwt.claim.sub',member_uid::text,true);
+    args := args || '{"revision":1}';
+    begin
+      perform public.innovation_workspace('save',args || '{"body":"修改意见"}');
+      raise exception 'Student edited mentor advice';
+    exception when insufficient_privilege then null;
+    end;
+    begin
+      perform public.innovation_workspace('remove',args);
+      raise exception 'Student deleted mentor advice';
+    exception when insufficient_privilege then null;
+    end;
+    detail := public.innovation_workspace('list',args)->0;
+    assert detail->>'body'='核对采样日期' and detail->>'revision'='1';
+  end if;
   perform public.innovation_workflow('task_status',jsonb_build_object('project_id',project,'id',task,'status','done'));
   detail := public.innovation_workflow('detail',jsonb_build_object('project_id',project));
   assert detail->'tasks'->0->>'status' = 'done' and detail->'stages'->0->>'reviewer_id' = reviewer_uid::text;
+  if phase_guard then
+    assert not public.can_upload_stage_materials(project,'midterm');
+    begin
+      perform public.register_stage_file(file_one,project,'midterm','初稿.pdf',
+        'stage-materials/' || project || '/midterm/' || file_one || '/' || member_uid || '/100_material');
+      raise exception 'Early draft was accepted';
+    exception when insufficient_privilege then null;
+    end;
+    begin
+      perform public.innovation_lifecycle('decide_advance',jsonb_build_object('project_id',project,'expected_phase','initiation','approve',true));
+      raise exception 'Student advanced the project';
+    exception when insufficient_privilege then null;
+    end;
+    perform set_config('request.jwt.claim.sub',mentor_uid::text,true);
+    perform public.innovation_lifecycle('decide_advance',jsonb_build_object('project_id',project,'expected_phase','initiation','approve',true));
+    perform public.innovation_lifecycle('decide_advance',jsonb_build_object('project_id',project,'expected_phase','opening','approve',true));
+    perform set_config('request.jwt.claim.sub',member_uid::text,true);
+    assert public.can_upload_stage_materials(project,'midterm');
+  end if;
   perform public.register_stage_file(file_one,project,'midterm','初稿.pdf',
     'stage-materials/' || project || '/midterm/' || file_one || '/' || member_uid || '/100_material');
   begin
@@ -59,9 +133,21 @@ begin
   end;
   assert not exists(select 1 from public.project_stage_submissions where id=first_id);
   mapping := jsonb_build_object('报告',file_one);
-  row_data := public.submit_stage_materials(first_id,project,'midterm',array[file_one],1,mapping);
+  if to_regprocedure('public.submit_stage_materials(uuid,uuid,text,uuid[],integer,jsonb,text)') is not null then
+    row_data := public.submit_stage_materials(first_id,project,'midterm',array[file_one],1,mapping,E'本次进展\n附件为报告');
+    assert row_data.submission_note = E'本次进展\n附件为报告';
+    assert (public.submit_stage_materials(first_id,project,'midterm',array[file_one],1,mapping,row_data.submission_note)).id = first_id;
+    begin
+      perform public.submit_stage_materials(first_id,project,'midterm',array[file_one],1,mapping,'另一份说明');
+      raise exception 'Retry changed an existing note';
+    exception when raise_exception then
+      if sqlerrm <> '提交编号与原请求不一致' then raise; end if;
+    end;
+  else
+    row_data := public.submit_stage_materials(first_id,project,'midterm',array[file_one],1,mapping);
+    assert (public.submit_stage_materials(first_id,project,'midterm',array[file_one],1,mapping)).id = first_id;
+  end if;
   assert row_data.version = 1 and row_data.requirement_snapshot->>'criteria' = '说明测试方法';
-  assert (public.submit_stage_materials(first_id,project,'midterm',array[file_one],1,mapping)).id = first_id;
 
   perform set_config('request.jwt.claim.sub',mentor_uid::text,true);
   update public.project_stage_submissions set status='approved' where id=first_id;
@@ -90,6 +176,18 @@ begin
   assert not exists(select 1 from public.project_stage_pending_review where project_id=project);
   detail := public.innovation_workflow('detail',jsonb_build_object('project_id',project));
   assert detail->'stages'->0->>'status' = 'completed';
+  if phase_guard then
+    perform set_config('request.jwt.claim.sub',mentor_uid::text,true);
+    perform public.innovation_lifecycle('decide_advance',jsonb_build_object('project_id',project,'expected_phase','midterm','approve',true));
+    perform set_config('request.jwt.claim.sub',member_uid::text,true);
+    assert not public.can_upload_stage_materials(project,'midterm');
+    begin
+      perform public.submit_stage_materials(gen_random_uuid(),project,'midterm',array[file_two],1,jsonb_build_object('报告',file_two));
+      raise exception 'Late submission was accepted';
+    exception when insufficient_privilege then null;
+    end;
+    assert (public.submit_stage_materials(next_id,project,'midterm',array[file_two],1,jsonb_build_object('报告',file_two))).id = next_id;
+  end if;
 end;
 $test$;
 rollback;
