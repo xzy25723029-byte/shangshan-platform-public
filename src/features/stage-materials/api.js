@@ -1,25 +1,9 @@
 import { useMock } from "../../api";
 import { supabase } from "../../api/supabase";
-import { invokeInnovationAI } from "../../api/innovation-ai";
 import * as demo from "./demo";
 
 export const stages = { opening: "开题", midterm: "中期检查", final: "结题" };
 export const statusNames = { pending: "待审", approved: "已通过", returned: "已退回" };
-
-export async function checkStageDrafts(projectId, stage, fileIds, user, note = "") {
-  if (useMock) {
-    const { drafts } = await demo.getStageMaterials(projectId, stage, user);
-    const files = drafts.filter(file => fileIds.includes(file.id));
-    if (files.length !== fileIds.length) throw new Error("草稿已变更，请刷新后重新选择。");
-    return demo.attachmentSummary(files);
-  }
-  return invokeInnovationAI("innovation-assess", { mode: "draft", projectId, stage, fileIds, ...(note && { note }) }, "assessment");
-}
-
-export async function assessSubmission(entry, user) {
-  if (useMock) return demo.assessSubmission(entry, user);
-  return invokeInnovationAI("innovation-assess", { submissionId: entry.id }, "assessment");
-}
 
 function unwrap({ data, error }) {
   if (error) throw error;
@@ -29,10 +13,10 @@ function unwrap({ data, error }) {
 export async function getStageMaterials(projectId, stage, user) {
   if (useMock) return demo.getStageMaterials(projectId, stage, user);
   const [drafts, history] = await Promise.all([
-    stage && user.role === "student" ? supabase.from("project_stage_files").select("*").eq("project_id", projectId)
-      .eq("stage_id", stage).is("submission_id", null).order("uploaded_at").then(unwrap) : [],
+    supabase.from("project_stage_files").select("*").eq("project_id", projectId)
+      .eq("stage_id", stage).is("submission_id", null).order("uploaded_at").then(unwrap),
     supabase.from("project_stage_submissions").select("*, files:project_stage_files(*)")
-      .eq("project_id", projectId).order("submitted_at", { ascending: false }).order("version", { ascending: false }).then(unwrap),
+      .eq("project_id", projectId).eq("stage_id", stage).order("version", { ascending: false }).then(unwrap),
   ]);
   return { drafts, history };
 }
@@ -88,12 +72,11 @@ export async function uploadStageFile(projectId, stage, item, user, onProgress) 
   unwrap(await register());
 }
 
-export async function submitStageMaterials(projectId, stage, id, fileIds, user, requirement, note = "") {
-  if (useMock) return demo.submitStageMaterials(projectId, stage, id, fileIds, user, requirement, note);
+export async function submitStageMaterials(projectId, stage, id, fileIds, user, requirement) {
+  if (useMock) return demo.submitStageMaterials(projectId, stage, id, fileIds, user, requirement);
   const submission = unwrap(await supabase.rpc("submit_stage_materials", {
     p_id: id, p_project: projectId, p_stage: stage, p_files: fileIds,
-    p_revision: requirement?.revision ?? null, p_requirement_files: requirement?.files ?? null,
-    ...(note && { p_note: note }),
+    ...(requirement && { p_revision: requirement.revision, p_requirement_files: requirement.files }),
   }).single());
 
   notifyStage("submitted", submission);

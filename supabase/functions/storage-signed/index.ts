@@ -37,18 +37,6 @@ serve(async (req) => {
     }
 
     const { fileName, mimeType, folder = "uploads" } = await req.json();
-    if (typeof folder === "string" && folder.startsWith("stage-materials/")) {
-      const [, project, stage] = folder.split("/");
-      const caller = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_ANON_KEY")!, {
-        global: { headers: { Authorization: authHeader } },
-      });
-      const { data, error } = await caller.rpc("can_upload_stage_materials", { p_project: project, p_stage: stage });
-      if (error || data !== true) {
-        return new Response(JSON.stringify({ error: "请刷新课题，并在导师确认的当前阶段上传材料。" }), {
-          status: error ? 400 : 403, headers: { ...corsHeaders, "Content-Type": "application/json" },
-        });
-      }
-    }
     const safeName = fileName.replace(/[^\w.\-\u4e00-\u9fa5]/g, "_");
     const objectPath = `${folder}/${user.id}/${Date.now()}_${safeName}`;
 

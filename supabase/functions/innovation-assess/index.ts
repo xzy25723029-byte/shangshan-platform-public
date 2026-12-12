@@ -1,12 +1,12 @@
 // ============================================================
 // Edge Function · innovation-assess
-// 大创材料 AI 评估：解析所选附件并对照阶段要求；草稿返回建议，正式版本保存 assessment
+// 大创材料 AI 评估：读 submission → 下载并解析文件 → 拼标准 → 调模型 → 覆盖写 assessment
 //
 // 数据源（2026-11 对齐 part-B 后）：B 组表
 //   · project_stage_submissions（id / project_id / stage_id / status / assessment）
 //   · project_stage_files（submission_id → file_path / file_name）
 //   · assessment 列由 0007_wecom_assessment.sql 增量添加
-//   · 正式版本使用提交时的要求快照；学生自查使用当前已发布的要求，只返回草稿建议
+//   · 导师补充要求：B 组数据层暂无对应表，v1 恒为 null（D 组接入后再对接）
 //
 // 解析器选型（以 deno check 通过 / Deno 运行时兼容为准）：
 //   · .docx / .pptx / .xlsx → jszip 解包 XML 手动提取文本
@@ -83,58 +83,6 @@ async function isAdmin(userId: string): Promise<boolean> {
     .eq("id", userId)
     .maybeSingle();
   return data?.role === "admin" || data?.role === "super_admin";
-}
-
-type Caller = typeof supabase;
-type Requirements = { criteria?: string; materials?: string[] } | null;
-type Material = { file_name: string; file_path: string };
-type AssessmentInput = { projectId: string; stage: string; requirements: Requirements; files: Material[]; note: string };
-
-function jsonResponse(body: object, status = 200) {
-  return new Response(JSON.stringify(body), {
-    status, headers: { ...corsHeaders, "Content-Type": "application/json" },
-  });
-}
-
-async function loadDraft(caller: Caller, projectId: string, stage: string, fileIds: unknown, note: unknown = ""): Promise<AssessmentInput | Response> {
-  if (typeof note !== "string" || note.length > 3000) return jsonResponse({ error: "提交说明最多可填写 3000 字" }, 400);
-  if (!UUID_RE.test(projectId) || !Object.hasOwn(STAGE_STANDARDS, stage) ||
-    !Array.isArray(fileIds) || !fileIds.length || fileIds.length > 50 ||
-    fileIds.some(id => typeof id !== "string" || !UUID_RE.test(id)) || new Set(fileIds).size !== fileIds.length) {
-    return jsonResponse({ error: "请选择本阶段的 1 至 50 份草稿附件" }, 400);
-  }
-  const permission = await caller.rpc("can_upload_stage_materials", { p_project: projectId, p_stage: stage });
-  if (permission.error) return jsonResponse({ error: "无法读取课题阶段，请刷新后重试" }, 500);
-  if (!permission.data) return jsonResponse({ error: "仅项目学生可自查导师确认的当前阶段材料" }, 403);
-  const { data: files, error } = await caller.from("project_stage_files").select("file_path, file_name")
-    .eq("project_id", projectId).eq("stage_id", stage).is("submission_id", null).in("id", fileIds);
-  if (error) return jsonResponse({ error: "读取草稿失败" }, 500);
-  if (files?.length !== fileIds.length) return jsonResponse({ error: "草稿已变更，请刷新并重新勾选附件" }, 409);
-  let requirements: Requirements = null;
-  if (stage === "midterm") {
-    const current = await supabase.from("project_stages").select("criteria, materials")
-      .eq("project_id", projectId).eq("kind", stage).not("published_at", "is", null).maybeSingle();
-    if (current.error) return jsonResponse({ error: "读取阶段要求失败" }, 500);
-    requirements = current.data;
-  }
-  return { projectId, stage, files, requirements, note };
-}
-
-async function loadSubmission(caller: Caller, submissionId: string, userId: string): Promise<AssessmentInput | Response> {
-  if (!UUID_RE.test(submissionId)) return jsonResponse({ error: "submissionId 缺失或格式无效" }, 400);
-  const { data: row, error } = await supabase.from("project_stage_submissions").select("*").eq("id", submissionId).maybeSingle();
-  if (error) return jsonResponse({ error: "读取提交失败" }, 500);
-  if (!row) return jsonResponse({ error: "提交不存在" }, 404);
-  if (!await isAdmin(userId)) {
-    const project = await supabase.from("projects").select("mentor_id").eq("id", row.project_id).maybeSingle();
-    if (project.data?.mentor_id !== userId) {
-      const assigned = await caller.rpc("can_review_innovation_stage", { p_project: row.project_id, p_stage: row.stage_id });
-      if (assigned.data !== true) return jsonResponse({ error: "无权评估该提交" }, 403);
-    }
-  }
-  const files = await supabase.from("project_stage_files").select("file_path, file_name").eq("submission_id", submissionId);
-  if (files.error) return jsonResponse({ error: "读取文件记录失败" }, 500);
-  return { projectId: row.project_id, stage: row.stage_id, requirements: row.requirement_snapshot, files: files.data ?? [], note: row.submission_note || "" };
 }
 
 // ---------- 文本解析工具 ----------
@@ -284,18 +232,71 @@ serve(async (req) => {
       });
     }
 
+    // 1) 参数校验
     const body = await req.json();
-    const draft = body?.mode === "draft";
     const submissionId = body?.submissionId;
-    const caller = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_ANON_KEY")!, {
-      global: { headers: { Authorization: authHeader } },
-    });
-    const input = draft
-      ? await loadDraft(caller, body.projectId, body.stage, body.fileIds, body.note)
-      : await loadSubmission(caller, submissionId, user.id);
-    if (input instanceof Response) return input;
-    const files = input.files;
-    if (files.length === 0) {
+    if (!submissionId || !UUID_RE.test(String(submissionId))) {
+      return new Response(JSON.stringify({ error: "submissionId 缺失或格式无效" }), {
+        status: 400,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+
+    // 2) 读提交（B 组表 project_stage_submissions；不存在 → 404）
+    const { data: submission, error: subError } = await supabase
+      .from("project_stage_submissions")
+      .select("id, project_id, stage_id, status")
+      .eq("id", submissionId)
+      .maybeSingle();
+    if (subError) {
+      return new Response(JSON.stringify({ error: "读取提交失败" }), {
+        status: 500,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+    if (!submission) {
+      return new Response(JSON.stringify({ error: "提交不存在" }), {
+        status: 404,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+
+    // 3) 权限：项目导师 或 管理员
+    const admin = await isAdmin(user.id);
+    if (!admin) {
+      const { data: project } = await supabase
+        .from("projects")
+        .select("mentor_id")
+        .eq("id", submission.project_id)
+        .maybeSingle();
+      if (!project || project.mentor_id !== user.id) {
+        return new Response(JSON.stringify({ error: "无权评估该提交" }), {
+          status: 403,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        });
+      }
+    }
+
+    // 4) 导师补充要求：B 组数据层暂无导师要求表，v1 恒为"（未填写）"（D 组接入后再对接）
+
+    // 5) 读取文件记录（B 组表：project_stage_files 按 submission_id 关联）
+    const { data: fileRows, error: fileError } = await supabase
+      .from("project_stage_files")
+      .select("id, file_path, file_name")
+      .eq("submission_id", submissionId);
+    if (fileError) {
+      return new Response(JSON.stringify({ error: "读取文件记录失败" }), {
+        status: 500,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+    const ordered = (fileRows ?? []).map((f) => ({
+      id: f.id,
+      storage_path: f.file_path,
+      file_name: f.file_name,
+      mime_type: null as string | null,
+    }));
+    if (ordered.length === 0) {
       return new Response(JSON.stringify({ error: "提交无文件" }), {
         status: 400,
         headers: { ...corsHeaders, "Content-Type": "application/json" },
@@ -303,7 +304,7 @@ serve(async (req) => {
     }
 
     // 无任何支持格式 → 400
-    if (!files.some((f) => SUPPORTED_EXTS.includes(extOf(f.file_name)))) {
+    if (!ordered.some((f) => SUPPORTED_EXTS.includes(extOf(f!.file_name)))) {
       return new Response(JSON.stringify({ error: "无可支持的文件格式（仅支持 docx/pdf/pptx/xlsx）" }), {
         status: 400,
         headers: { ...corsHeaders, "Content-Type": "application/json" },
@@ -314,7 +315,8 @@ serve(async (req) => {
     const materialBlocks: string[] = [];
     let totalChars = 0;
 
-    for (const [i, f] of files.entries()) {
+    for (let i = 0; i < ordered.length; i++) {
+      const f = ordered[i]!;
       const ext = extOf(f.file_name);
       const header = `--- 文件${i + 1}：${f.file_name} ---`;
 
@@ -323,9 +325,9 @@ serve(async (req) => {
         continue;
       }
 
-      const { data: blob, error: downloadError } = await (draft ? caller : supabase).storage
+      const { data: blob, error: downloadError } = await supabase.storage
         .from(BUCKET)
-        .download(f.file_path);
+        .download(f.storage_path);
       if (downloadError || !blob) {
         return new Response(JSON.stringify({ error: `文件下载失败：${f.file_name}` }), {
           status: 500,
@@ -341,7 +343,7 @@ serve(async (req) => {
 
       let text = "";
       try {
-        text = (await parseFile(ext, new Uint8Array(await blob.arrayBuffer()))).trim();
+        text = await parseFile(ext, new Uint8Array(await blob.arrayBuffer()));
       } catch (_e) {
         materialBlocks.push(`${header}\n（该文件未能解析）`);
         continue;
@@ -359,16 +361,13 @@ serve(async (req) => {
     }
 
     // 7) 拼 prompt
-    if (!totalChars) return jsonResponse({ error: "未能提取附件正文，请检查文件或上传含可选文字的材料" }, 422);
-    const standards = STAGE_STANDARDS[input.stage] ?? [];
+    const standards = STAGE_STANDARDS[submission.stage_id] ?? [];
     const userPrompt = [
-      `【阶段】${input.stage}`,
+      `【阶段】${submission.stage_id}`,
       "【统一评审标准】",
       standards.map((s, i) => `${i + 1}. ${s}`).join("\n"),
       "【导师补充要求】",
-      [input.requirements?.criteria, ...(input.requirements?.materials || [])].filter(Boolean).join("\n") || "（未填写）",
-      "【材料中的学生提交说明】",
-      input.note || "（未填写）",
+      "（未填写）",
       "【材料清单】",
       materialBlocks.join("\n\n"),
     ].join("\n");
@@ -430,9 +429,7 @@ serve(async (req) => {
       });
     }
 
-    if (draft) return jsonResponse({ ok: true, assessment });
-
-    // 只有正式版本的评估才写入 assessment。
+    // 9) 覆盖式写入 + 审计（B 组表）
     const { error: updateError } = await supabase
       .from("project_stage_submissions")
       .update({ assessment })
@@ -450,9 +447,9 @@ serve(async (req) => {
       entity: "project_stage_submissions",
       entity_id: submissionId,
       detail: {
-        projectId: input.projectId,
-        stage: input.stage,
-        fileCount: files.length,
+        projectId: submission.project_id,
+        stage: submission.stage_id,
+        fileCount: ordered.length,
         model,
       },
     });

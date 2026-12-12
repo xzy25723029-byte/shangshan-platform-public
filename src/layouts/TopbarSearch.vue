@@ -1,7 +1,6 @@
 <script setup>
-import { computed, ref } from "vue";
-import { MagnifyingGlass, BookOpen, Bell, CaretDown, SignOut, WechatLogo } from "@/icons";
-import WecomSettings from "../features/wecom/WecomSettings.vue";
+import { ref } from "vue";
+import { MagnifyingGlass, BookOpen, Bell, CaretDown, SignOut } from "@/icons";
 import { useAuthStore } from "../stores/auth";
 import { useAppStore } from "../stores/app";
 import { useRouter } from "vue-router";
@@ -11,7 +10,6 @@ const app = useAppStore();
 const router = useRouter();
 
 const menuVisible = ref(false);
-const canBind = computed(() => (auth.isStudent || auth.isMentor) && !auth.isPending());
 
 async function logout() {
   menuVisible.value = false;
@@ -69,15 +67,12 @@ const resourceEntries = () => {
           </el-dropdown-menu>
         </template>
       </el-dropdown>
-      <el-dropdown trigger="click">
-        <button class="notice" aria-label="通知"><Bell :size="22" /><i /></button>
+      <el-dropdown>
+        <button class="notice"><Bell :size="22" /><i /></button>
         <template #dropdown>
           <el-dropdown-menu class="notice-menu">
             <el-dropdown-item v-for="n in app.notices" :key="n.title" disabled>
               <div class="notice-item"><span>{{ n.title }}</span><small>{{ n.time }}</small></div>
-            </el-dropdown-item>
-            <el-dropdown-item v-if="canBind" divided @click="app.wecomOpen = true">
-              <WechatLogo :size="17" />企业微信提醒
             </el-dropdown-item>
           </el-dropdown-menu>
         </template>
@@ -100,20 +95,15 @@ const resourceEntries = () => {
               <router-link v-if="auth.isStudent" to="/student/ai-settings" class="profile-link">AI 导师设置</router-link>
               <span v-else class="profile-link">账号信息</span>
             </el-dropdown-item>
-            <el-dropdown-item v-if="canBind" @click="app.wecomOpen = true">
-              <WechatLogo :size="17" />企业微信提醒
-            </el-dropdown-item>
             <el-dropdown-item divided @click="logout"><SignOut :size="14" />退出登录</el-dropdown-item>
           </el-dropdown-menu>
         </template>
       </el-dropdown>
     </div>
   </header>
-  <WecomSettings v-if="canBind" :key="auth.user.id" v-model="app.wecomOpen" />
 </template>
 
 <style scoped>
-.global-search input { min-width: 0; }
 .notice-menu { min-width: 240px; }
 .mode-tag {
   display: inline-block;
