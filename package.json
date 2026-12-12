@@ -14,7 +14,6 @@
     "matrix": "node scripts/matrix-check.mjs",
     "audit": "node scripts/ui-audit.mjs",
     "deep": "node scripts/regression-deep.mjs",
-    "qa:lifecycle": "node scripts/qa-innovation-lifecycle.mjs",
     "full-check": "npm run lint && npm run build && npm run qa && npm run verify && npm run matrix && npm run audit && npm run deep"
   },
   "dependencies": {

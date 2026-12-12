@@ -69,12 +69,6 @@ import {
   PhPhone as Phone,
   PhCode as Code,
   PhCpu as Cpu,
-  PhArrowsClockwise as ArrowsClockwise,
-  PhCurrencyCny as CurrencyCny,
-  PhTrophy as Trophy,
-  PhPresentationChart as PresentationChart,
-  PhEnvelopeSimple as EnvelopeSimple,
-  PhFloppyDisk as FloppyDisk,
 } from "@phosphor-icons/vue";
 
 export {
@@ -89,5 +83,4 @@ export {
   DownloadSimple, ListBullets, Handshake, Drop,
   Flag, ArchiveBox, Hammer, Radar, ChatCircleDots,
   WechatLogo, Phone, Code, Cpu,
-  ArrowsClockwise, CurrencyCny, Trophy, PresentationChart, EnvelopeSimple, FloppyDisk,
 };
