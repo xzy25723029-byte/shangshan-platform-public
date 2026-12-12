@@ -64,7 +64,7 @@ void loadUsers();
     <p v-if="directoryError" role="alert">{{ directoryError }} <button type="button" class="text-link" @click="loadUsers">重试</button></p>
     <fieldset :disabled="loading || !!directoryError || saving">
       <template v-if="!project">
-        <label>课题名称 <input v-model.trim="form.name" required maxlength="120" /></label>
+        <label>课题名称 <input v-model.trim="form.name" required maxlength="120" placeholder="例如：低碳曝气强化 AO 工艺脱氮性能优化研究" /></label>
         <div class="innovation-fields">
           <label>课题类型 <input v-model.trim="form.type" maxlength="80" /></label>
           <label>所属领域 <input v-model.trim="form.field" maxlength="80" /></label>
@@ -73,10 +73,10 @@ void loadUsers();
         <label>课题摘要 <textarea v-model.trim="form.abstract" maxlength="3000" rows="3" /></label>
       </template>
       <div class="innovation-fields">
-        <label>学生负责人
-          <select v-model="form.owner_id" required>
-            <option disabled value="">选择学生</option>
-            <option v-for="student in students" :key="student.id" :value="student.id">{{ student.name }} · {{ student.grade }}</option>
+        <label>{{ project ? "学生负责人" : "学生负责人（可稍后通过邀请确定）" }}
+          <select v-model="form.owner_id" :required="!!project">
+            <option :disabled="!!project" value="">{{ project ? "选择学生" : "暂不指定，立项阶段邀请学生" }}</option>
+            <option v-for="student in students" :key="student.id" :value="student.id">{{ student.name }}{{ student.grade ? " · " + student.grade : "" }}</option>
           </select>
         </label>
         <label>指导导师
@@ -86,7 +86,7 @@ void loadUsers();
           </select>
         </label>
       </div>
-      <div v-if="students.some((student) => student.id !== form.owner_id)" class="innovation-members">
+      <div v-if="form.owner_id && students.some((student) => student.id !== form.owner_id)" class="innovation-members">
         <span>其他学生成员</span>
         <label v-for="student in students.filter((item) => item.id !== form.owner_id)" :key="student.id">
           <input v-model="form.student_ids" type="checkbox" :value="student.id" /> {{ student.name }}
