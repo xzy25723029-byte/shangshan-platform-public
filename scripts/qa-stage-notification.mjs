@@ -99,7 +99,48 @@ try {
     return route.fulfill({ json: { ok: true, assessment: history[0].assessment } });
   });
 
+  const calls = [];
+  const account = { configured: true, userid: null, bound: false, enabled: false };
+  await page.route("**/functions/v1/wecom-binding", route => {
+    const body = route.request().postDataJSON();
+    calls.push(body);
+    if (body.action === "verify") {
+      if (body.code !== "013579") return route.fulfill({ status: 400, json: { error: "验证码不匹配" } });
+      Object.assign(account, { bound: true, userid: body.userid, enabled: true });
+    }
+    if (body.action === "toggle") account.enabled = body.enabled;
+    if (body.action === "unbind") Object.assign(account, { bound: false, userid: null, enabled: false });
+    return route.fulfill({ json: account });
+  });
   await page.goto(server.resolvedUrls.local[0] + "#/student/project/" + projectId + "?stage=opening");
+  const dialog = page.getByRole("dialog", { name: "企业微信提醒" });
+  await page.getByRole("button", { name: "企业微信提醒" }).click();
+  const userid = "student.01";
+  await dialog.getByLabel(/企业微信成员账号/).fill(userid);
+  await dialog.getByRole("button", { name: "获取验证码" }).click();
+  await dialog.getByText(/验证码已发送/).waitFor();
+  assert.equal(await dialog.getByText(/模拟验证码/).count(), 0);
+  const code = dialog.getByLabel("验证码", { exact: true });
+  await code.fill("123456");
+  await dialog.getByRole("button", { name: "绑定并开启提醒" }).click();
+  await dialog.getByRole("alert").filter({ hasText: "验证码不匹配" }).waitFor();
+  await code.fill("013579");
+  await dialog.getByRole("button", { name: "绑定并开启提醒" }).click();
+  await dialog.getByRole("button", { name: "发送测试提醒" }).click();
+  await dialog.getByText(/已发送测试提醒/).waitFor();
+  await dialog.locator(".el-switch").click();
+  await dialog.getByText("已暂停", { exact: true }).waitFor();
+  await dialog.getByRole("button", { name: "解除绑定" }).click();
+  await dialog.getByRole("button", { name: "确认解绑" }).click();
+  await dialog.getByText("未绑定", { exact: true }).waitFor();
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "hidden" });
+  assert.deepEqual(calls, [
+    { action: "status" }, { action: "request", userid }, { action: "verify", userid, code: "123456" },
+    { action: "verify", userid, code: "013579" }, { action: "test" }, { action: "toggle", enabled: false },
+    { action: "unbind" },
+  ]);
+  console.log("PASS · 正式模式企业微信绑定、重试、提醒开关和解绑请求");
   const panel = page.getByRole("region", { name: "阶段材料" });
   const submit = panel.getByRole("button", { name: "代表小组正式提交" });
   const assistant = page.getByRole("region", { name: "课题 AI 助手" });

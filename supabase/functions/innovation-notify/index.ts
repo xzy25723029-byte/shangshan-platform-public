@@ -5,8 +5,7 @@
 // 设计决策：
 //   · 触发方：前端在正式提交或写入审核结果成功后
 //     调用本函数；通知是旁路，**调用方必须忽略本函数的错误**（通知失败不影响主流程）。
-//   · 接收人只在服务端判定，绝不采信请求体；profiles.wecom_userid 由管理员
-//     手工维护，为空的接收人跳过（不报错）；全部为空时返回 notified:0 优雅降级。
+//   · 接收人由服务端判定，只投递给本人已验证且开启提醒的账号。
 //   · 消息内容最小化：只含事件类型 + 项目名 + 阶段 + 链接，
 //     不含 feedback / decision / 评估内容。
 //   · 幂等：以 audit_logs(action='innovation.notified'、entity_id=submissionId、
@@ -18,6 +17,7 @@
 // ============================================================
 import { serve } from "https://deno.land/std@0.224.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { configured, isMemberId, sendWecom } from "../_shared/wecom.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -39,7 +39,6 @@ const STAGE_LABELS: Record<string, string> = {
   final: "结题",
 };
 const DEFAULT_BASE_URL = "https://shangshan.pages.dev";
-const WECOM_API = "https://qyapi.weixin.qq.com/cgi-bin";
 
 type ProjectRow = {
   id: string;
@@ -80,51 +79,6 @@ async function isProjectMember(projectId: string, userId: string): Promise<boole
     .eq("student_id", userId)
     .maybeSingle();
   return !!data;
-}
-
-// 企业微信 ① gettoken
-async function getAccessToken(corpid: string, secret: string): Promise<string> {
-  const url = `${WECOM_API}/gettoken?corpid=${encodeURIComponent(corpid)}` +
-    `&corpsecret=${encodeURIComponent(secret)}`;
-  const resp = await fetch(url);
-  if (!resp.ok) {
-    throw new Error(`企业微信获取 token 失败（HTTP ${resp.status}）`);
-  }
-  const data = (await resp.json()) as {
-    errcode?: number;
-    errmsg?: string;
-    access_token?: string;
-  };
-  if (data.errcode !== 0 || !data.access_token) {
-    throw new Error(`企业微信获取 token 失败（errcode=${data.errcode ?? -1}）`);
-  }
-  return data.access_token;
-}
-
-// 企业微信 ② message/send（textcard）
-async function sendTextCard(
-  accessToken: string,
-  payload: {
-    touser: string;
-    agentid: number;
-    textcard: { title: string; description: string; url: string };
-  },
-): Promise<void> {
-  const resp = await fetch(
-    `${WECOM_API}/message/send?access_token=${encodeURIComponent(accessToken)}`,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ...payload, msgtype: "textcard" }),
-    },
-  );
-  if (!resp.ok) {
-    throw new Error(`企业微信消息发送失败（HTTP ${resp.status}）`);
-  }
-  const data = (await resp.json()) as { errcode?: number; errmsg?: string };
-  if (data.errcode !== 0) {
-    throw new Error(`企业微信消息发送失败（errcode=${data.errcode ?? -1}）`);
-  }
 }
 
 serve(async (req) => {
@@ -184,6 +138,9 @@ serve(async (req) => {
     if (event === "reviewed" && submission.status === "pending") {
       return json({ error: "该版本尚未审核" }, 409);
     }
+    if (event === "submitted" && submission.status !== "pending") {
+      return json({ ok: true, notified: 0 });
+    }
     // ---------- 3) 幂等去重 ----------
     const { data: notified, error: dupError } = await supabase
       .from("audit_logs")
@@ -227,6 +184,10 @@ serve(async (req) => {
     const { data: receiverData, error: profileError } = await supabase
       .from("profiles")
       .select("id, wecom_userid")
+      .eq("status", "approved")
+      .eq("role", event === "submitted" ? "mentor" : "student")
+      .eq("wecom_enabled", true)
+      .not("wecom_verified_at", "is", null)
       .in("id", receiverIds);
     if (profileError) {
       return json({ error: "读取接收人信息失败" }, 500);
@@ -236,7 +197,7 @@ serve(async (req) => {
       ...new Set(
         ((receiverData ?? []) as ReceiverRow[])
           .map((p) => (p.wecom_userid ?? "").trim())
-          .filter((v) => v !== ""),
+          .filter(isMemberId),
       ),
     ];
     if (wecomUserIds.length === 0) {
@@ -244,40 +205,26 @@ serve(async (req) => {
     }
 
     // ---------- 5) 环境变量 + 企业微信调用 ----------
-    const corpid = Deno.env.get("WECOM_CORPID") || "";
-    const secret = Deno.env.get("WECOM_SECRET") || "";
-    const agentIdRaw = Deno.env.get("WECOM_AGENTID") || "";
     const baseUrl = (Deno.env.get("PLATFORM_BASE_URL") || DEFAULT_BASE_URL).replace(/\/+$/, "");
-    const agentId = Number(agentIdRaw);
-    if (!corpid || !secret || !agentIdRaw || !Number.isInteger(agentId) || !baseUrl) {
-      return json({ error: "通知服务未配置" }, 500);
-    }
+    if (!configured || !baseUrl) return json({ error: "通知服务未配置" }, 500);
 
     // 消息模板（内容最小化，不含 feedback / decision 原文）
     const stageLabel = STAGE_LABELS[stageId];
+    const projectName = project.name.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
     const textcard = event === "submitted"
       ? {
         title: "大创材料提交提醒",
-        description: `项目「${project.name}」${stageLabel} 有新提交待审核，点击查看。`,
+        description: `项目「${projectName}」${stageLabel}有新提交待审核，点击查看。`,
         url: `${baseUrl}/#/mentor/projects/${projectId}/${stageId}?submission=${submissionId}`,
       }
       : {
         title: "大创审核结果",
-        description: `项目「${project.name}」${stageLabel} 有新的审核结果，点击查看。`,
+        description: `项目「${projectName}」${stageLabel}有新的审核结果，点击查看。`,
         url: `${baseUrl}/#/student/project/${projectId}?stage=${stageId}&submission=${submissionId}`,
       };
 
-    try {
-      const accessToken = await getAccessToken(corpid, secret);
-      await sendTextCard(accessToken, {
-        touser: wecomUserIds.join("|"),
-        agentid: agentId,
-        textcard,
-      });
-    } catch (e) {
-      // 502：不写审计，允许调用方重试
-      return json({ error: String((e as Error)?.message ?? e) }, 502);
-    }
+    const accepted = await sendWecom(wecomUserIds, { msgtype: "textcard", textcard }).catch(() => 0);
+    if (!accepted) return json({ error: "企业微信未能接收提醒" }, 502);
 
     // ---------- 6) 成功才写审计（幂等依据；不记录消息文本、不记录 userid） ----------
     // 通知已发出，审计写入失败不回滚（调用方无需感知）
@@ -286,12 +233,12 @@ serve(async (req) => {
       action: "innovation.notified",
       entity: "project_stage_submissions",
       entity_id: submissionId,
-      detail: { event, receivers: wecomUserIds.length },
+      detail: { event, receivers: accepted },
     });
 
     // ---------- 7) 返回 ----------
-    return json({ ok: true, notified: wecomUserIds.length });
-  } catch (e) {
-    return json({ error: String((e as Error)?.message ?? e) }, 500);
+    return json({ ok: true, notified: accepted });
+  } catch {
+    return json({ error: "通知服务暂不可用" }, 500);
   }
 });

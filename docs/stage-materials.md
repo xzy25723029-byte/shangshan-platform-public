@@ -4,7 +4,7 @@
 
 ## 正式环境接入
 
-沿用团队 Supabase、最新的 `storage-signed` 和 `innovation-assess` 函数及其私有桶 `shangshan-files`。依次应用仓库迁移至 `0014_stage_approval_gate.sql` 后，按现有项目配置启用正式模式。未配置云端时，默认演示模式在 IndexedDB 中保存原始文件和版本，仅同一浏览器可见。
+沿用团队 Supabase、最新的 `storage-signed` 和 `innovation-assess` 函数及其私有桶 `shangshan-files`。按[大创联调手册](./大创联调手册.md)第 7、8 节配置企业微信、部署 `wecom-binding` 与 `innovation-notify` 并应用迁移至 `0015_wecom_binding.sql`。未配置云端时，默认演示模式在 IndexedDB 中保存原始文件和版本，仅同一浏览器可见。
 
 上传签名、传输文件、登记草稿、正式提交是独立步骤。签名时校验项目成员与当前阶段。登记草稿及正式提交时再次校验当前阶段。正式提交再次核实全部文件，按项目和阶段在同一事务中分配版本、绑定文件、生成待审记录。相同提交 ID 和同一组文件可安全重试。正式提交成功后，前端使用数据库返回的提交编号调用 `innovation-notify`，由服务端向该阶段的审核导师发送企业微信提醒。通知独立于提交结果，学生可立即查看待审版本。
 
@@ -23,8 +23,12 @@
 
 ## 本地验收
 
+通过「头像 → 企业微信提醒」或课题标题右侧的同名按钮，在同一浏览器中分别为演示学生和导师绑定预填账号。点击「获取验证码」和「填入验证码」，再点「绑定并开启提醒」。切换账号后重新打开设置可查阅该账号最近五条模拟消息，点击「查看材料」可打开对应版本。演示不会连接真实企业微信。
+
 演示模式运行 `npm run dev`，再运行 `node scripts/qa-stage-materials.mjs`。可用 `BASE_URL` 指向开发服务器，并用 `CHROMIUM_PATH` 指定本机 Chromium。
 
 运行 `node scripts/qa-stage-notification.mjs` 可验证正式模式的通知流程。脚本启动临时本地站点，模拟提交失败、通知成功和通知失败，检查请求内容与页面上的待审版本。
 
-对静态演示运行 `npm run build` 和 `node scripts/qa-innovation-integration.mjs`。脚本启动本地预览，验证历史数据升级、课题建档、分配、看板及学生和导师退回重交的全过程。数据库迁移至 0014 后，可用 `psql -X -v ON_ERROR_STOP=1 -f scripts/test-innovation-management.sql` 验证数据库权限、版本规则和阶段推进约束。
+运行 `node scripts/qa-wecom-functions.mjs` 可在本机用模拟接口验证两个函数的收件人筛选、验证码、异常投递和通知去重。
+
+对静态演示运行 `npm run build` 和 `node scripts/qa-innovation-integration.mjs`。脚本验证历史数据升级、课题建档、分配、看板、师生绑定、提醒暂停和退回重交。测试数据库迁移至 0015 后，分别运行 `psql -X -v ON_ERROR_STOP=1 -f scripts/test-innovation-management.sql` 和 `psql -X -v ON_ERROR_STOP=1 -f scripts/test-wecom-binding.sql`，验证数据库权限、版本规则、阶段推进约束及绑定状态。

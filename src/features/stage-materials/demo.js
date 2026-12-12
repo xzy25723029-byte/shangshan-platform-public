@@ -1,5 +1,6 @@
 import { read, transaction } from "../projects/demo-db";
 import { isMember, canReview, assertStageOpen } from "../projects/demo";
+import { notifyDemo } from "../wecom/demo";
 
 function canReadFiles(project, user) {
   return isMember(project, user) || canReview(project, user);
@@ -49,7 +50,7 @@ export async function getStageMaterials(projectId, stage, user) {
 }
 export async function submitStageMaterials(projectId, stage, id, fileIds, user, requirement, note = "") {
   if (note.length > 3000) throw new Error("提交说明最多可填写 3000 字。");
-  return transaction(["projects", "files", "submissions"], "readwrite", async tx => {
+  const result = await transaction(["projects", "files", "submissions"], "readwrite", async tx => {
     const project = await read(tx.objectStore("projects").get(projectId));
     if (!isMember(project, user) || !fileIds.length) throw new Error("请选择本项目的已上传材料。");
     const submissions = tx.objectStore("submissions");
@@ -61,7 +62,7 @@ export async function submitStageMaterials(projectId, stage, id, fileIds, user, 
       && existing.fileIds.length === fileIds.length && new Set(fileIds).size === fileIds.length
       && existing.requirement_snapshot?.revision === requirement?.revision
       && Object.keys(existing.requirement_files || {}).length === Object.keys(requirement?.files || {}).length
-      && Object.entries(existing.requirement_files || {}).every(([key, value]) => requirement?.files?.[key] === value)) return existing;
+      && Object.entries(existing.requirement_files || {}).every(([key, value]) => requirement?.files?.[key] === value)) return { entry: existing };
     if (existing || new Set(fileIds).size !== fileIds.length || chosen.some(f =>
       !f || f.project_id !== projectId || f.stage_id !== stage || f.submission_id)) {
       throw new Error("材料已变更，请刷新后重新选择。");
@@ -80,8 +81,10 @@ export async function submitStageMaterials(projectId, stage, id, fileIds, user, 
       requirement_files: requirement?.files || null, fileIds };
     submissions.add(entry);
     chosen.forEach(f => files.put({ ...f, submission_id: id }));
-    return entry;
+    return { entry, project };
   });
+  if (result.project) notifyDemo(result.project, result.entry, "submitted");
+  return result.entry;
 }
 export async function localDownload(item, user) {
   const blob = await transaction(["projects", "files", "blobs"], "readonly", async tx => {
@@ -112,7 +115,7 @@ export async function listPendingStageSubmissions(user) {
 }
 
 export async function reviewStageSubmission(entry, status, feedback, user) {
-  return transaction(["projects", "submissions"], "readwrite", async tx => {
+  const result = await transaction(["projects", "submissions"], "readwrite", async tx => {
     const project = await read(tx.objectStore("projects").get(entry.project_id));
     const store = tx.objectStore("submissions");
     const versions = await read(store.index("stage").getAll([entry.project_id, entry.stage_id]));
@@ -122,6 +125,8 @@ export async function reviewStageSubmission(entry, status, feedback, user) {
     }
     Object.assign(current, { status, review_feedback: feedback, reviewed_by: user.id, reviewed_at: new Date().toISOString() });
     store.put(current);
-    return current;
+    return { current, project };
   });
+  notifyDemo(result.project, result.current, "reviewed");
+  return result.current;
 }

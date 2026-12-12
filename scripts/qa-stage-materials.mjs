@@ -45,9 +45,12 @@ try {
   await upload.click();
   await submit.click();
   await panel.getByText("第 2 版已提交，状态为待审。").waitFor();
+  await panel.locator("summary").filter({ hasText: "第 2 版 · 待审" }).waitFor();
   assert.equal(await panel.locator("details").count(), 2);
   await page.goto(base + "/#/student/project/p1?stage=final");
   await panel.getByRole("heading", { name: "阶段材料 · 中期检查" }).waitFor();
+  // 标题先于 IndexedDB 中的历史版本渲染，等新页面的版本加载完再计数。
+  await panel.locator("summary").filter({ hasText: "第 2 版 · 待审" }).waitFor();
   assert.equal(await panel.getByLabel("项目阶段").count(), 0);
   assert.equal(await panel.locator("details.version").count(), 2);
   assert.equal(await page.getByRole("region", { name: "中期进展", exact: true }).count(), 0);

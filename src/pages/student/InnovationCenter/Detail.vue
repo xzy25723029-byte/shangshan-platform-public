@@ -3,6 +3,7 @@ import { computed, nextTick, ref, watch } from "vue";
 import { useRoute } from "vue-router";
 import { innovationApi } from "../../../api/innovation";
 import { useAuthStore } from "../../../stores/auth";
+import { useAppStore } from "../../../stores/app";
 import { PHASES, CLOSED, phaseName, phaseIndex } from "../../../features/projects/lifecycle";
 import PhaseFlow from "../../../components/project/PhaseFlow.vue";
 import TeamPanel from "../../../components/project/TeamPanel.vue";
@@ -17,7 +18,7 @@ import StageMaterials from "../../../features/stage-materials/StageMaterials.vue
 import SectionTitle from "../../../components/common/SectionTitle.vue";
 import "../../../styles/innovation.css";
 import {
-  ArrowLeft, ClipboardText, Target, UserCircle, ChalkboardTeacher, CalendarDots,
+  ArrowLeft, ClipboardText, Target, UserCircle, ChalkboardTeacher, CalendarDots, WechatLogo,
 } from "@/icons";
 
 /* 大创课题详情：全流程门禁（立项→开题→中期检查→结题评审→成果沉淀，每阶段导师确认）
@@ -25,6 +26,7 @@ import {
 
 const route = useRoute();
 const auth = useAuthStore();
+const app = useAppStore();
 const call = innovationApi(auth.user);
 const project = ref(null);
 const materialPanel = ref(null);
@@ -107,7 +109,12 @@ function jumpTeam() {
     <header class="card project-title" style="background-image: linear-gradient(95deg, #ffffff 42%, rgba(242, 249, 248, 0.82) 72%, rgba(255, 255, 255, 0.45)), url(/assets/hero-water-city.png)">
       <div class="title-top">
         <span class="crumb">大创中心　›　课题详情</span>
-        <router-link :to="back" class="text-link back-link"><ArrowLeft :size="14" />返回课题列表</router-link>
+        <div class="title-links">
+          <button v-if="(auth.isMentor || auth.isStudent) && !auth.isPending()" type="button" class="text-link back-link" @click="app.wecomOpen = true">
+            <WechatLogo :size="17" />企业微信提醒
+          </button>
+          <router-link :to="back" class="text-link back-link"><ArrowLeft :size="14" />返回课题列表</router-link>
+        </div>
       </div>
       <h1>
         {{ project.name }}
@@ -213,6 +220,7 @@ function jumpTeam() {
   background-repeat: no-repeat;
 }
 .title-top { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+.title-links { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 18px; }
 .crumb { font-size: 12px; color: var(--muted); }
 .back-link { font-size: 13px; text-decoration: none; font-weight: 600; }
 .project-title h1 { font-size: 22px; margin: 10px 0 10px; color: var(--ink); display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }

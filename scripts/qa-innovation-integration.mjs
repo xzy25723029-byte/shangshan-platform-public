@@ -20,6 +20,51 @@ try {
   const taskBoard = page.getByRole("region", { name: "任务看板" });
   const queue = page.getByRole("region", { name: "待审阶段材料" });
   const title = "阶段要求与版本验收";
+  const binding = page.getByRole("dialog", { name: "企业微信提醒" });
+  const receive = binding.locator(".el-switch");
+  const inbox = binding.getByRole("region", { name: "模拟消息" });
+  const external = [];
+  page.on("request", request => {
+    if (/qyapi\.weixin\.qq\.com|\/functions\/v1\/(wecom-binding|innovation-notify)/.test(request.url())) external.push(request.url());
+  });
+  async function closeBinding() {
+    await page.keyboard.press("Escape");
+    await binding.waitFor({ state: "hidden" });
+  }
+  async function bindDemo(userid) {
+    await button("企业微信提醒").click();
+    await binding.getByText("未绑定", { exact: true }).waitFor();
+    const input = binding.getByLabel(/企业微信成员账号/);
+    assert.equal(await input.inputValue(), userid);
+    await input.fill("@all");
+    assert.ok(await button("获取验证码").isDisabled());
+    await input.fill(userid);
+    await button("获取验证码").click();
+    await button("填入验证码").click();
+    const code = binding.getByLabel("验证码", { exact: true });
+    const goodCode = await code.inputValue();
+    await code.fill(goodCode === "000000" ? "111111" : "000000");
+    await button("绑定并开启提醒").click();
+    await binding.getByRole("alert").waitFor();
+    await button("填入验证码").click();
+    await button("绑定并开启提醒").click();
+    await binding.getByText("已开启", { exact: true }).waitFor();
+    await button("发送测试提醒").click();
+    await inbox.getByText("测试提醒", { exact: true }).waitFor();
+    await closeBinding();
+  }
+  async function verifyMessages(count, title, path) {
+    await button("企业微信提醒").click();
+    await inbox.waitFor();
+    const messages = inbox.getByRole("article");
+    assert.equal(await messages.count(), count);
+    if (title) {
+      const latest = messages.first();
+      await latest.getByText(title, { exact: true }).waitFor();
+      assert.ok(!(await latest.innerText()).includes("请补充样本数量"));
+      assert.equal(await latest.getByRole("link").getAttribute("href"), "#" + path);
+    }
+  }
   async function signIn(name, path) {
     await page.evaluate(() => localStorage.removeItem("ss_session"));
     await page.goto("about:blank");
@@ -60,6 +105,7 @@ try {
   }));
   await signIn("李明远", "/student/project/p1?stage=opening&submission=old-version");
   await download("原始附件.txt", "legacy bytes");
+  await bindDemo("demo_u1");
 
   await signIn("张涛", "/mentor/projects");
   await button("新建课题").click();
@@ -69,6 +115,12 @@ try {
   await setup.getByRole("button", { name: "创建课题" }).click();
   await page.getByRole("heading", { name: new RegExp(title) }).waitFor();
   const id = new URL(page.url()).hash.split("/").at(-1);
+  await bindDemo("demo_u2");
+  await button("企业微信提醒").click();
+  await receive.click();
+  await binding.getByText("已暂停", { exact: true }).waitFor();
+  assert.ok(await button("发送测试提醒").isDisabled());
+  await closeBinding();
   await button("分配课题成员").click();
   const assign = page.getByRole("form", { name: "分配课题成员" });
   await assign.getByRole("checkbox", { name: "李明远", exact: true }).check();
@@ -99,6 +151,10 @@ try {
   await button("代表小组正式提交").click();
   await panel.getByText("第 1 版已提交，状态为待审。").waitFor();
   await signIn("张涛", "/mentor/projects/" + id + "/opening");
+  await verifyMessages(1); // 暂停期间的开题提交不推送
+  await receive.click();
+  await binding.getByText("已开启", { exact: true }).waitFor();
+  await closeBinding();
   await panel.locator("summary").first().click();
   await panel.getByRole("button", { name: "通过", exact: true }).click();
   await flow.getByRole("button", { name: "确认进入「中期检查」" }).click();
@@ -144,6 +200,8 @@ try {
   const firstPath = (await firstLink.getAttribute("href")).split("#")[1];
   assert.ok(firstPath.startsWith("/mentor/projects/" + id + "/midterm?submission="));
   await signIn("张涛", firstPath);
+  await verifyMessages(2, "大创材料提交提醒", firstPath);
+  await closeBinding();
   await download("初稿.txt", "first version");
   const review = panel.getByRole("form", { name: "审核阶段材料" });
   await review.getByLabel("审核反馈").fill("请补充样本数量");
@@ -151,7 +209,10 @@ try {
   await panel.getByText("第 1 版已退回。").waitFor();
   assert.ok(await flow.getByRole("button", { name: "确认进入「结题评审」" }).isDisabled());
 
-  await signIn("李明远", studentPath + "?stage=midterm&submission=" + firstPath.split("=")[1]);
+  await signIn("李明远", studentPath);
+  await verifyMessages(3, "大创审核结果", studentPath + "?stage=midterm&submission=" + firstPath.split("=")[1]);
+  await inbox.getByRole("link").first().click();
+  await binding.waitFor({ state: "hidden" });
   await panel.locator("details[open]").getByText("审核反馈：请补充样本数量").waitFor();
   await flow.getByText("中期材料需修改后重交", { exact: true }).waitFor();
   await panel.locator("details[open] > summary").click();
@@ -161,6 +222,10 @@ try {
   await signIn("张涛", "/mentor/projects");
   assert.equal(await queue.getByRole("link", { name: /第 1 版/ }).count(), 0);
   await queue.getByRole("link", { name: new RegExp(title + ".*第 2 版") }).click();
+  await page.waitForURL(url => url.hash.includes("/midterm?submission="));
+  const secondPath = new URL(page.url()).hash.slice(1);
+  await verifyMessages(3, "大创材料提交提醒", secondPath);
+  await closeBinding();
   assert.ok(await flow.getByRole("button", { name: "确认进入「结题评审」" }).isDisabled());
   await review.getByRole("button", { name: "通过", exact: true }).click();
   await midterm.getByText("已完成", { exact: true }).waitFor();
@@ -172,12 +237,20 @@ try {
   await download("初稿.txt", "first version");
   await page.goto(base + "/#/mentor/projects");
   await queue.getByText("目前没有待审材料。").waitFor();
+  await signIn("李明远", studentPath);
+  await verifyMessages(4, "大创审核结果", studentPath + "?stage=midterm&submission=" + secondPath.split("=")[1]);
+  await closeBinding();
   await signIn("内容管理员", "/admin/projects");
   await page.getByRole("article").filter({ hasText: title }).getByRole("link", { name: "进入课题" }).click();
   await midterm.getByText("已完成", { exact: true }).waitFor();
   await button("分配课题成员").waitFor();
   // A mentor tab showing the approved version must recheck when a student submits a newer one.
   await signIn("张涛", "/mentor/projects/" + id);
+  await button("企业微信提醒").click();
+  await button("解除绑定").click();
+  await button("确认解绑").click();
+  await binding.getByText("未绑定", { exact: true }).waitFor();
+  await closeBinding();
   const confirmFinal = flow.getByRole("button", { name: "确认进入「结题评审」" });
   await confirmFinal.waitFor();
   assert.ok(await confirmFinal.isEnabled());
@@ -198,7 +271,12 @@ try {
   await midterm.getByText("待审核", { exact: true }).waitFor();
   assert.ok(await confirmFinal.isDisabled());
   await student.close();
+  await button("企业微信提醒").click();
+  await binding.getByText("未绑定", { exact: true }).waitFor();
+  assert.equal(await inbox.count(), 0);
+  assert.deepEqual(external, []);
   assert.deepEqual(errors, []);
+  console.log("PASS · 本地企业微信绑定、错误验证码、暂停、测试消息、退回重交和审核提醒、版本链接及解绑");
   console.log("PASS · 旧演示附件升级、建档分配、阶段要求、看板、登录后打开指定版本、退回重交、历史下载及待审清空");
 } finally {
   await browser?.close();
