@@ -48,8 +48,7 @@ async function localRequest(user, operation, projectId, entry, file) {
     const project = await read(store.get(projectId));
     const mentor = canReview(project, user);
     const member = project && isMember(project, user);
-    const manages = mentor || ["admin", "super_admin"].includes(user.role);
-    if (!project || !(member || manages)) throw new Error("无法访问此课题。");
+    if (!project || !(member || mentor)) throw new Error("无法访问此课题。");
     const rows = project.workspace_entries ?? seedEntries(project);
     if (operation === "list") return rows;
     const index = rows.findIndex(row => row.id === entry.id);
@@ -61,7 +60,7 @@ async function localRequest(user, operation, projectId, entry, file) {
       if (!result) throw new Error("文件无法读取。");
       return result;
     }
-    if (project.status === "archived" || !(member || manages) || (entry.kind === "advice" && !mentor)) throw new Error("无权修改此记录。");
+    if (project.status === "archived" || !(member || mentor) || (entry.kind === "advice" && !mentor)) throw new Error("无权修改此记录。");
     if ((previous?.revision ?? 0) !== entry.revision || (previous && previous.kind !== entry.kind)) throw new Error(conflict);
     if (operation === "remove") {
       if (!previous) throw new Error(conflict);

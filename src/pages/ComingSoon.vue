@@ -33,7 +33,6 @@ const isComingSoon = computed(() => comingSoonPaths.some((p) => route.path.start
       <div class="soon-actions">
         <router-link v-if="route.path.startsWith('/student')" class="btn ghost" to="/student/home">回到初心堂</router-link>
         <router-link v-if="route.path.startsWith('/mentor')" class="btn ghost" to="/mentor/week">回到点将台</router-link>
-        <router-link v-if="route.path.startsWith('/admin')" class="btn ghost" to="/admin/people">回到内容管理</router-link>
       </div>
     </div>
   </div>

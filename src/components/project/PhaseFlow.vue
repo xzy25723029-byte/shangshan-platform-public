@@ -75,7 +75,7 @@ async function decide(approve) {
   }
 }
 
-/* 阶段计划日期（导师 / 管理员） */
+/* 阶段计划日期（指导导师） */
 const editingDates = ref(false);
 const dates = ref({});
 function editDates() {

@@ -76,15 +76,6 @@ const SYSTEM_PROMPT = `你是「上善若水」平台的大创材料评审助手
 5. 用中文，条理清晰，控制在 800 字以内。`;
 
 // ---------- 权限判定（service role 查真实数据） ----------
-async function isAdmin(userId: string): Promise<boolean> {
-  const { data } = await supabase
-    .from("profiles")
-    .select("role")
-    .eq("id", userId)
-    .maybeSingle();
-  return data?.role === "admin" || data?.role === "super_admin";
-}
-
 type Caller = typeof supabase;
 type Requirements = { criteria?: string; materials?: string[] } | null;
 type Material = { file_name: string; file_path: string };
@@ -120,18 +111,14 @@ async function loadDraft(caller: Caller, projectId: string, stage: string, fileI
   return { projectId, stage, files, requirements, note };
 }
 
-async function loadSubmission(caller: Caller, submissionId: string, userId: string): Promise<AssessmentInput | Response> {
+async function loadSubmission(caller: Caller, submissionId: string): Promise<AssessmentInput | Response> {
   if (!UUID_RE.test(submissionId)) return jsonResponse({ error: "submissionId 缺失或格式无效" }, 400);
-  const { data: row, error } = await supabase.from("project_stage_submissions").select("*").eq("id", submissionId).maybeSingle();
+  const { data: row, error } = await caller.from("project_stage_submissions").select("*").eq("id", submissionId).maybeSingle();
   if (error) return jsonResponse({ error: "读取提交失败" }, 500);
   if (!row) return jsonResponse({ error: "提交不存在" }, 404);
-  if (!await isAdmin(userId)) {
-    const project = await supabase.from("projects").select("mentor_id").eq("id", row.project_id).maybeSingle();
-    if (project.data?.mentor_id !== userId) {
-      const assigned = await caller.rpc("can_review_innovation_stage", { p_project: row.project_id, p_stage: row.stage_id });
-      if (assigned.data !== true) return jsonResponse({ error: "无权评估该提交" }, 403);
-    }
-  }
+  // 预审与正式审核共用指导导师校验，平台管理权限不授予课题访问权。
+  const assigned = await caller.rpc("can_review_innovation_stage", { p_project: row.project_id, p_stage: row.stage_id });
+  if (assigned.data !== true) return jsonResponse({ error: "无权评估该提交" }, 403);
   const files = await supabase.from("project_stage_files").select("file_path, file_name").eq("submission_id", submissionId);
   if (files.error) return jsonResponse({ error: "读取文件记录失败" }, 500);
   return { projectId: row.project_id, stage: row.stage_id, requirements: row.requirement_snapshot, files: files.data ?? [], note: row.submission_note || "" };
@@ -292,7 +279,7 @@ serve(async (req) => {
     });
     const input = draft
       ? await loadDraft(caller, body.projectId, body.stage, body.fileIds, body.note)
-      : await loadSubmission(caller, submissionId, user.id);
+      : await loadSubmission(caller, submissionId);
     if (input instanceof Response) return input;
     const files = input.files;
     if (files.length === 0) {

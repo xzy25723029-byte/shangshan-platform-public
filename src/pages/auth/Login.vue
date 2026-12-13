@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onUnmounted, ref } from "vue";
+import { computed, onUnmounted, ref, watch } from "vue";
 import { useRouter, useRoute } from "vue-router";
 import { useAuthStore } from "../../stores/auth";
 import { demoAccounts } from "../../api/mock";
@@ -28,7 +28,33 @@ onUnmounted(() => clearInterval(timer));
 const testTab = ref("demo"); // demo | form（测试模式子标签）
 const formalTab = ref("register"); // register | login（正式模式子标签）
 
-const roleLabel = { student: "学生", mentor: "导师", admin: "内容管理员", super_admin: "平台管理员" };
+const roleLabel = { student: "学生", mentor: "导师" };
+const needsMentor = computed(() => mode.value === "formal" && formalTab.value === "register" && accountType.value === "student");
+const mentors = ref([]);
+const mentorId = ref("");
+const loadingMentors = ref(false);
+const mentorError = ref("");
+
+async function loadMentors() {
+  if (loadingMentors.value) return;
+  loadingMentors.value = true;
+  mentorError.value = "";
+  try {
+    mentors.value = await api.listRegistrationMentors();
+    if (!mentors.value.some(mentor => mentor.id === mentorId.value)) mentorId.value = "";
+  } catch {
+    mentors.value = [];
+    mentorId.value = "";
+    mentorError.value = "暂时无法获取导师名单。";
+  } finally {
+    loadingMentors.value = false;
+  }
+}
+
+watch(needsMentor, required => {
+  if (required) loadMentors();
+}, { immediate: true });
+watch(accountType, () => { auth.error = ""; });
 
 async function goHome() {
   // 待审核的师生暂不进入业务页面。
@@ -101,7 +127,7 @@ async function resend() {
 }
 
 async function formalSubmit() {
-  if (submitting.value) return;
+  if (submitting.value || (needsMentor.value && (loadingMentors.value || !mentorId.value))) return;
   submitting.value = true;
   try {
     if (formalTab.value === "register") {
@@ -110,6 +136,7 @@ async function formalSubmit() {
         password: emailPassword.value,
         name: realName.value,
         accountType: accountType.value,
+        mentorId: needsMentor.value ? mentorId.value : undefined,
       });
       if (!auth.user) {
         confirmationEmail.value = email.value.trim();
@@ -172,9 +199,9 @@ async function formalSubmit() {
 
         <div v-if="testTab === 'demo'" class="demo-list">
           <button v-for="acc in demoAccounts" :key="acc.id" class="demo-item" :disabled="submitting" @click="loginAs(acc)">
-            <img :src="`/assets/${acc.avatar}`" :alt="acc.name" />
+            <img :src="`/assets/${acc.avatar}`" alt="" />
             <span><b>{{ acc.name }}</b><small>{{ roleLabel[acc.role] }} · {{ acc.grade }}</small></span>
-            <em>{{ roleLabel[acc.role] }}</em>
+            <em :class="{ manager: acc.canManagePlatform }">{{ acc.canManagePlatform ? "平台管理" : roleLabel[acc.role] }}</em>
           </button>
         </div>
 
@@ -210,6 +237,22 @@ async function formalSubmit() {
               </label>
             </div>
           </fieldset>
+          <div v-if="needsMentor" class="mentor-picker">
+            <label>指导导师
+              <select
+                v-model="mentorId" name="mentorId" required
+                :disabled="submitting || loadingMentors || !mentors.length"
+                @change="auth.error = ''"
+              >
+                <option value="" disabled>{{ loadingMentors ? "正在加载导师名单…" : "请选择指导导师" }}</option>
+                <option v-for="mentor in mentors" :key="mentor.id" :value="mentor.id">{{ mentor.name }}</option>
+              </select>
+            </label>
+            <p v-if="!loadingMentors && !mentors.length" class="login-error" role="alert">
+              {{ mentorError || "暂无可选导师，请联系平台负责人。" }}
+              <button type="button" @click="loadMentors">重试</button>
+            </p>
+          </div>
           <label v-if="formalTab === 'register'">姓名
             <input v-model="realName" autocomplete="name" maxlength="80" placeholder="请填写真实姓名，便于审核" :disabled="submitting" required pattern=".*\S.*" />
           </label>
@@ -220,7 +263,7 @@ async function formalSubmit() {
             <input v-model="emailPassword" type="password" :autocomplete="formalTab === 'register' ? 'new-password' : 'current-password'" minlength="6" required placeholder="至少 6 位" :disabled="submitting" />
           </label>
           <p v-if="formalTab === 'register'" class="review-hint">
-            {{ accountType === "mentor" ? "导师申请由平台管理员审核，通过后可进入导师工作台。" : "学生申请由管理员审核，通过后可进入学习平台。" }}
+            {{ accountType === "mentor" ? "拥有平台管理权限的导师将审核你的申请。" : "注册申请将交给你选择的指导导师审核。" }}
           </p>
           <div v-if="confirmationEmail" class="confirmation" role="status">
             请查收发往 <b>{{ confirmationEmail }}</b> 的确认邮件，验证邮箱后登录查看审核状态。已有账号可直接登录。
@@ -229,7 +272,7 @@ async function formalSubmit() {
             </button>
           </div>
           <p v-if="auth.error" class="login-error" role="alert">{{ auth.error }}</p>
-          <button class="btn login-submit" type="submit" :disabled="submitting">
+          <button class="btn login-submit" type="submit" :disabled="submitting || (needsMentor && (loadingMentors || !mentorId))">
             <SignIn :size="16" />{{ submitting ? "正在处理…" : formalTab === "register" ? "提交注册" : "登录" }}
           </button>
         </form>
@@ -242,7 +285,7 @@ async function formalSubmit() {
 .login-page {
   min-height: 100vh;
   display: grid;
-  grid-template-columns: 1.2fr 420px;
+  grid-template-columns: minmax(0, 1fr) 480px;
   background: linear-gradient(135deg, #f9fcfd, #eef7f9);
 }
 .login-hero {
@@ -340,9 +383,10 @@ async function formalSubmit() {
   border-radius: 999px;
   padding: 4px 10px;
 }
-.login-form { display: grid; gap: 14px; }
+.demo-item em.manager { color: #805218; background: #fcf1dc; }
+.login-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
 .login-form label { display: grid; gap: 6px; font-size: 12px; font-weight: 700; color: #44616b; }
-.login-form input:not([type="radio"]) {
+.login-form input:not([type="radio"]), .mentor-picker select {
   min-width: 0;
   height: 40px;
   border: 1px solid #dce7eb;
@@ -350,6 +394,9 @@ async function formalSubmit() {
   padding: 0 12px;
   font-weight: 400;
 }
+.mentor-picker select { width: 100%; background-color: white; color: var(--ink); text-overflow: ellipsis; }
+.mentor-picker select:invalid { color: #60747c; }
+.mentor-picker button { border: none; color: var(--teal); background: transparent; padding: 6px; font-weight: 700; }
 .account-types { margin: 0; border: 0; padding: 0; min-width: 0; }
 .account-types legend { margin-bottom: 6px; padding: 0; color: #44616b; font-weight: 700; font-size: 12px; }
 .account-types > div { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
@@ -363,6 +410,13 @@ async function formalSubmit() {
 .confirmation button:disabled { color: #60747c; cursor: default; }
 .login-error { color: #a34f28; }
 .login-submit { justify-content: center; }
+@media (min-width: 1001px) and (max-height: 820px) {
+  .login-card { margin-block: 12px; padding-block: 18px; }
+  .mode-switch button { grid-template-columns: auto 1fr; column-gap: 8px; padding: 9px 12px; }
+  .mode-switch svg { grid-row: span 2; align-self: center; }
+  .login-form { gap: 10px; }
+  .login-sub, .mode-switch, .login-tabs { margin-bottom: 10px; }
+}
 @media (max-width: 1000px) {
   .login-page { grid-template-columns: minmax(0, 1fr); align-content: center; padding: 20px 14px; gap: 14px; }
   .login-brand { gap: 12px; padding: 0; background: none; box-shadow: none; }
@@ -373,7 +427,7 @@ async function formalSubmit() {
   .login-card { width: min(100%, 420px); min-width: 0; padding: 22px 20px; margin: auto; }
   .login-form { gap: 12px; }
   .login-form label { min-width: 0; }
-  .login-form input:not([type="radio"]) { font-size: 16px; width: 100%; }
+  .login-form input:not([type="radio"]), .mentor-picker select { font-size: 16px; width: 100%; }
 }
 </style>
 

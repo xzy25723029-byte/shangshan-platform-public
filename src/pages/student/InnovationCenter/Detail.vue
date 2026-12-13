@@ -34,9 +34,9 @@ const openingPanel = ref(null);
 const activePhase = computed(() => project.value?.phase === CLOSED ? "achievement" : project.value?.phase);
 const pastDiscussions = computed(() => PHASES.filter(p =>
   p.key !== activePhase.value && project.value?.discussions?.some(entry => entry.phase === p.key)));
-const back = computed(() => auth.isMentor ? "/mentor/projects" : auth.canManageContent ? "/admin/projects" : "/student/project");
+const back = computed(() => auth.isMentor ? "/mentor/projects" : "/student/project");
 const materialsVisible = computed(() => project.value?.can_submit || auth.isMentor);
-const canAsk = computed(() => (auth.isStudent && project.value?.can_submit) || auth.canManageContent);
+const canAsk = computed(() => auth.isStudent && project.value?.can_submit);
 
 const discussionTitles = {
   initiation: { title: "立项选题沟通", hint: "围绕产业调研问题、选题方向与团队组建与导师同步。" },

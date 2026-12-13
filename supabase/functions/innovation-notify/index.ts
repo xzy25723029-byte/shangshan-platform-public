@@ -59,16 +59,6 @@ function json(body: unknown, status = 200): Response {
   });
 }
 
-// 管理员判定：profiles.role ∈ admin / super_admin（service role 查真实数据）
-async function isAdmin(userId: string): Promise<boolean> {
-  const { data } = await supabase
-    .from("profiles")
-    .select("role")
-    .eq("id", userId)
-    .maybeSingle();
-  return data?.role === "admin" || data?.role === "super_admin";
-}
-
 // 项目成员判定：project_members 中存在该学生
 // （负责人 / 导师已用 projects 行直接判定，这里不再重复查 projects）
 async function isProjectMember(projectId: string, userId: string): Promise<boolean> {
@@ -129,9 +119,11 @@ serve(async (req) => {
       .select("id, status, submitted_by, reviewed_by")
       .eq("id", submissionId).eq("project_id", projectId).eq("stage_id", stageId).maybeSingle();
     if (submissionError) return json({ error: "读取提交版本失败" }, 500);
-    const allowed = (event === "reviewed" && submission?.reviewed_by === user.id) ||
-      project.owner_id === user.id || project.mentor_id === user.id ||
-      (await isProjectMember(projectId, user.id)) || (await isAdmin(user.id));
+    const { data: profile } = await supabase.from("profiles").select("role, status").eq("id", user.id).maybeSingle();
+    const allowed = profile?.status === "approved" && (
+      (profile.role === "mentor" && project.mentor_id === user.id) ||
+      (profile.role === "student" && (project.owner_id === user.id || await isProjectMember(projectId, user.id)))
+    );
     if (!allowed) return json({ error: "无权发送该项目的通知" }, 403);
     if (!submission) return json({ error: "提交版本不存在" }, 404);
 

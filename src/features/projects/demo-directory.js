@@ -3,7 +3,7 @@ import { demoAccounts, listApprovedDemoProfiles } from "../../api/mock";
 import { PHASES, emptyOpening } from "./lifecycle";
 
 const directory = [
-  ...demoAccounts.filter(user => ["student", "mentor"].includes(user.role)),
+  ...demoAccounts.map(({ id, name, role, grade, avatar }) => ({ id, name, role, grade, avatar })),
   ...projects[0].members.map((member, index) => ({ ...member, id: "p1-student-" + index, role: "student", grade: "" })),
   /* 尚未加入任何课题的学生账号，供导师在立项阶段邀请 */
   { id: "s-free-1", name: "孙一鸣", role: "student", grade: "环境工程 2023级", avatar: "avatar-3.png" },
@@ -12,8 +12,8 @@ const directory = [
 ];
 
 // 示例课题用固定成员初始化。分配和邀请时再合并已审核账号，与其他标签页的审核结果同步。
-export function projectDirectory() {
-  return [...directory, ...listApprovedDemoProfiles()];
+export function projectDirectory(mentorId, memberIds) {
+  return [...directory, ...listApprovedDemoProfiles(mentorId, memberIds)];
 }
 
 const phaseByName = Object.fromEntries(PHASES.map(phase => [phase.name, phase.key]));

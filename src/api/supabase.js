@@ -25,18 +25,20 @@ const localFallback = (name, fn) => async (...args) => {
 const uid = async () => (await supabase.auth.getUser()).data.user?.id;
 
 // 企业微信绑定信息仅通过当前账号的验证接口读取。
-const profileColumns = "id, username, real_name, role, grade, avatar_url, status, created_at";
+const profileColumns = "id, username, real_name, role, grade, avatar_url, status, created_at, mentor_id, can_manage_platform";
 const toClientUser = (p) => ({
   id: p.id,
   username: p.username,
   email: p.username,
   name: p.real_name,
   role: p.role,
+  mentorId: p.mentor_id || null,
+  canManagePlatform: p.role === "mentor" && p.can_manage_platform === true,
   grade: p.grade || "",
   avatar: p.avatar_url || "avatar-user.png",
   mode: "formal",
   status: p.status || "pending",
-  createdAt: p.created_at.slice(0, 10),
+  createdAt: p.created_at?.slice(0, 10) || "",
 });
 
 /* ---------- auth ---------- */
@@ -44,7 +46,6 @@ export async function login() {
   throw new Error("请使用邮箱注册或登录");
 }
 export const loginAs = login;
-export const redeemInvite = login;
 
 async function readProfile(query) {
   const { data, error } = await query;
@@ -60,9 +61,9 @@ export async function logout() {
 async function profileOf(userId) {
   const profile = await readProfile(supabase.from("profiles").select(profileColumns).eq("id", userId).maybeSingle());
   const waiting = profile?.status === "pending" && ["student", "mentor"].includes(profile.role);
-  if (!profile || (!waiting && profile.status !== "approved")) {
+  if (!profile || !["student", "mentor"].includes(profile.role) || (!waiting && profile.status !== "approved")) {
     await logout();
-    throw new Error(profile ? "账号尚未获准使用，请联系团队管理员" : "账号未完成建档，请联系团队管理员");
+    throw new Error(profile ? "账号尚未获准使用，请联系平台负责人" : "账号未完成建档，请联系平台负责人");
   }
   return toClientUser(profile);
 }
@@ -86,18 +87,35 @@ function authFailure(error, fallback) {
   if (code === "weak_password") return new Error("密码强度不足，请使用更长的密码，包含字母、数字和符号。");
   if (code === "email_address_invalid") return new Error("请使用能收到确认邮件的有效邮箱。");
   if (["user_already_exists", "email_exists"].includes(code)) return new Error("该邮箱已注册，请切换到邮箱登录。");
-  if (/database error/i.test(detail)) return new Error("注册建档失败，请联系管理员检查账号注册迁移。");
+  if (/database error/i.test(detail)) return new Error("注册建档失败，请重新选择指导导师或联系平台负责人。");
   if (/sending confirmation email/i.test(detail)) return new Error("确认邮件发送失败，请联系管理员检查邮件服务。");
   if (error.status === 0 || /failed to fetch|network/i.test(detail)) return new Error("暂时无法连接账号服务，请检查网络后重试。");
   return new Error(fallback);
 }
 
-export async function registerByEmail({ email, password, name, accountType }) {
+// 注册页的公开目录只包含经审核的导师姓名与 ID。
+export async function listRegistrationMentors() {
+  const rows = await readProfile(supabase.rpc("list_registration_mentors"));
+  return (rows || []).map(row => ({ id: row.id, name: row.real_name }));
+}
+
+export async function assignStudentMentor(studentId, mentorId) {
+  const { error } = await supabase.rpc("assign_student_mentor", {
+    p_student_id: studentId, p_mentor_id: mentorId,
+  });
+  if (error) throw new Error("未能分配导师，请刷新并核对双方账号和管理权限。");
+  return { id: studentId, mentorId };
+}
+
+export async function registerByEmail({ email, password, name, accountType, mentorId }) {
   if (!["student", "mentor"].includes(accountType)) throw new Error("请选择学生或导师账号");
+  if (accountType === "student" && !mentorId) throw new Error("请选择指导导师");
+  const metadata = { real_name: name?.trim(), account_type: accountType };
+  if (accountType === "student") metadata.mentor_id = mentorId;
   const { data, error } = await supabase.auth.signUp({
     email: email.trim().toLowerCase(),
     password,
-    options: { data: { real_name: name?.trim(), account_type: accountType } },
+    options: { data: metadata },
   });
   if (error) throw authFailure(error, "注册未完成，请核对邮箱和密码后重试。");
   if (!data.user) throw new Error("注册服务未返回账号信息，请稍后重试。");
@@ -122,10 +140,23 @@ export async function loginByEmail({ email, password }) {
   return profileOf(data.user.id);
 }
 
+export async function countPendingRegistrations() {
+  const { count, error } = await supabase.from("profiles").select("id", { count: "exact", head: true })
+    .in("role", ["student", "mentor"]).eq("status", "pending");
+  if (error) throw error;
+  return count;
+}
+
 export async function listFormalUsers() {
-  const rows = await readProfile(supabase.from("profiles").select(profileColumns).in("role", ["student", "mentor"])
-    .order("created_at", { ascending: false }));
-  return rows.map(toClientUser);
+  // 按固定顺序分批读取，避免超过接口默认行数时漏掉较早的申请和指导导师。
+  const accounts = [];
+  const size = 500;
+  while (true) {
+    const rows = await readProfile(supabase.from("profiles").select(profileColumns).in("role", ["student", "mentor"])
+      .order("created_at", { ascending: false }).order("id").range(accounts.length, accounts.length + size - 1));
+    accounts.push(...rows.map(toClientUser));
+    if (rows.length < size) return accounts;
+  }
 }
 
 export async function reviewUser(id, action) {

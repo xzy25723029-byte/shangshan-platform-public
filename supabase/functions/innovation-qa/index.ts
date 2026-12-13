@@ -43,15 +43,6 @@ const SYSTEM_PROMPT = `你是「上善若水」平台的大创学生助手。铁
 5. 用中文，简洁具体；回答里需要引用材料时说明出自哪份材料。`;
 
 // ---------- 权限判定（service role 查真实数据） ----------
-async function isAdmin(userId: string): Promise<boolean> {
-  const { data } = await supabase
-    .from("profiles")
-    .select("role")
-    .eq("id", userId)
-    .maybeSingle();
-  return data?.role === "admin" || data?.role === "super_admin";
-}
-
 // 项目成员：projects.owner_id = 用户 或 project_members.student_id = 用户
 async function isProjectMember(projectId: string, userId: string): Promise<boolean> {
   const { data: project } = await supabase
@@ -111,9 +102,14 @@ serve(async (req) => {
     }
 
     // ---------- 2) 权限（必须在取数之前） ----------
+    const { data: profile } = await supabase.from("profiles").select("role, status").eq("id", user.id).maybeSingle();
+    if (profile?.status !== "approved") {
+      return new Response(JSON.stringify({ error: "请先完成账号审核" }), {
+        status: 403, headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
     if (projectId !== null) {
-      const admin = await isAdmin(user.id);
-      if (!admin && !(await isProjectMember(projectId, user.id))) {
+      if (profile.role !== "student" || !(await isProjectMember(projectId, user.id))) {
         return new Response(JSON.stringify({ error: "无权就该项目的材料提问" }), {
           status: 403,
           headers: { ...corsHeaders, "Content-Type": "application/json" },

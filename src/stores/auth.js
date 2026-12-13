@@ -14,9 +14,8 @@ export const useAuthStore = defineStore("auth", {
     role: (s) => s.user?.role || "",
     isStudent: (s) => s.user?.role === "student",
     isMentor: (s) => s.user?.role === "mentor",
-    isAdmin: (s) => s.user?.role === "admin",
-    isSuperAdmin: (s) => s.user?.role === "super_admin",
-    canManageContent: (s) => ["admin", "super_admin"].includes(s.user?.role),
+    canManagePlatform: (s) => s.user?.role === "mentor" && s.user?.canManagePlatform === true &&
+      (s.user.mode !== "formal" || s.user.status === "approved"),
   },
   actions: {
     async restore() {
@@ -28,7 +27,7 @@ export const useAuthStore = defineStore("auth", {
         const raw = localStorage.getItem(KEY);
         if (raw) {
           const saved = JSON.parse(raw);
-          this.user = saved?.mode === "formal" ? api.restoreFormalUser(saved.id) : saved;
+          this.user = saved?.mode === "formal" ? api.restoreFormalUser(saved.id) : api.restoreDemoUser(saved.id);
         }
       } catch (e) {
         this.user = null;
@@ -43,19 +42,6 @@ export const useAuthStore = defineStore("auth", {
         localStorage.setItem(KEY, JSON.stringify(this.user));
       } catch (e) {
         this.error = e.message || "登录失败";
-        throw e;
-      } finally {
-        this.loading = false;
-      }
-    },
-    async redeemInvite(code) {
-      this.loading = true;
-      this.error = "";
-      try {
-        this.user = await api.redeemInvite(code);
-        localStorage.setItem(KEY, JSON.stringify(this.user));
-      } catch (e) {
-        this.error = e.message || "邀请码无效";
         throw e;
       } finally {
         this.loading = false;
@@ -113,7 +99,6 @@ export const useAuthStore = defineStore("auth", {
     homePath() {
       if (this.isPending()) return "/student/pending";
       if (this.role === "mentor") return "/mentor/week";
-      if (this.role === "admin" || this.role === "super_admin") return "/admin/people";
       return "/student/home";
     },
   },

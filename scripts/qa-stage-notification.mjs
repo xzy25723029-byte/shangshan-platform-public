@@ -64,8 +64,14 @@ try {
   await page.route("**/rest/v1/**", async route => {
     const name = new URL(route.request().url()).pathname.split("/").pop();
     switch (name) {
+      case "list_registration_mentors":
+        return route.fulfill({ json: [{ id: mentorId, real_name: "审核导师" }] });
       case "profiles": {
         const request = route.request();
+        if (request.method() === "HEAD") {
+          assert.equal(new URL(request.url()).searchParams.get("status"), "eq.pending");
+          return route.fulfill({ status: 200, headers: { "content-range": "*/0" } });
+        }
         const id = new URL(request.url()).searchParams.get("id");
         const profile = profiles.find(p => id === "eq." + p.id);
         assert.ok(profile);
@@ -147,7 +153,7 @@ try {
   });
   await signIn(profiles[0], "/student/project/" + projectId + "?stage=opening");
   const dialog = page.getByRole("dialog", { name: "企业微信提醒" });
-  await page.getByRole("button", { name: "企业微信提醒" }).click();
+  await page.getByRole("button", { name: "企业微信提醒", exact: true }).click();
   const userid = "student.01";
   await dialog.getByLabel(/企业微信成员账号/).fill(userid);
   await dialog.getByRole("button", { name: "获取验证码" }).click();
