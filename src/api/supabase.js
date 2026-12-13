@@ -3,7 +3,7 @@
    接入步骤（见 README「接入 Supabase」）：
    1. .env 填写 VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY
    2. Supabase SQL Editor 按序执行 supabase/migrations/*.sql
-   3. 部署 Edge Function：validate-invite / ai-mentor / storage-signed
+   3. 部署 Edge Function：ai-mentor / storage-signed
    4. VITE_USE_MOCK=false 即切换到此实现
    未接入的函数返回本地演示数据并告警，页面不崩
    ============================================================ */
@@ -11,12 +11,11 @@ import { createClient } from "@supabase/supabase-js";
 import * as mock from "./mock";
 
 const url = import.meta.env.VITE_SUPABASE_URL;
-const anonKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
+const anonKey = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY || import.meta.env.VITE_SUPABASE_ANON_KEY;
 
 /* mock 模式下模块被 import 但不调用：用占位客户端避免顶层抛错；
    接入真实后端（VITE_USE_MOCK=false + .env 配置）后使用真实 URL */
 export const supabase = createClient(url || "https://placeholder.supabase.co", anonKey || "placeholder-anon-key");
-const FUNCTION_URL = `${url || "https://placeholder.supabase.co"}/functions/v1`;
 
 const localFallback = (name, fn) => async (...args) => {
   console.warn(`[supabase] ${name} 云端接入中，本次返回本地演示数据`);
@@ -24,82 +23,118 @@ const localFallback = (name, fn) => async (...args) => {
 };
 
 const uid = async () => (await supabase.auth.getUser()).data.user?.id;
-const delay = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // 企业微信绑定信息仅通过当前账号的验证接口读取。
-const profileColumns = "id, username, real_name, role, grade, avatar_url, status, invited_code, created_at";
+const profileColumns = "id, username, real_name, role, grade, avatar_url, status, created_at";
 const toClientUser = (p) => ({
   id: p.id,
   username: p.username,
   email: p.username,
   name: p.real_name,
   role: p.role,
-  grade: p.grade || "环境工程 · 新生",
+  grade: p.grade || "",
   avatar: p.avatar_url || "avatar-user.png",
   mode: "formal",
   status: p.status || "pending",
-  invite: p.invited_code,
-  createdAt: p.created_at,
+  createdAt: p.created_at.slice(0, 10),
 });
 
 /* ---------- auth ---------- */
 export async function login() {
-  throw new Error("演示账号仅本地可用——云端请使用邮箱注册/登录");
+  throw new Error("请使用邮箱注册或登录");
 }
 export const loginAs = login;
+export const redeemInvite = login;
+
+async function readProfile(query) {
+  const { data, error } = await query;
+  if (error) throw new Error(error.message);
+  return data;
+}
 
 export async function logout() {
-  await supabase.auth.signOut();
-  await delay(100);
+  const { error } = await supabase.auth.signOut({ scope: "local" });
+  if (error) throw error;
 }
 
-/* 正式模式：邮箱注册（邀请码校验+用户创建全部走 Edge Function，service role 完成） */
-export async function registerByEmail({ email, password, name, invite }) {
-  const res = await fetch(`${FUNCTION_URL}/validate-invite`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${anonKey}`,
-    },
-    body: JSON.stringify({ action: "register", invite, email, password, name }),
-  });
-  const result = await res.json();
-  if (!result.valid) throw new Error(result.message || "注册失败");
-
-  /* 函数已创建用户并写入档案；前端登录一次以建立会话（RLS 查询需要） */
-  const { data, error } = await supabase.auth.signInWithPassword({ email, password });
-  if (error) throw new Error("账号已创建，请用邮箱密码登录");
-  if (!data.user) throw new Error("登录异常，请稍后再试");
-
-  const p = await profileOf(data.user.id);
-  return toClientUser(p || { ...result.user, username: result.user.email });
-}
-
-/* 正式模式：邮箱登录 */
-export async function loginByEmail({ email, password }) {
-  const { data, error } = await supabase.auth.signInWithPassword({ email, password });
-  if (error) {
-    throw new Error(error.message.includes("Invalid login") ? "邮箱或密码不正确" : error.message);
+async function profileOf(userId) {
+  const profile = await readProfile(supabase.from("profiles").select(profileColumns).eq("id", userId).maybeSingle());
+  const waiting = profile?.status === "pending" && ["student", "mentor"].includes(profile.role);
+  if (!profile || (!waiting && profile.status !== "approved")) {
+    await logout();
+    throw new Error(profile ? "账号尚未获准使用，请联系团队管理员" : "账号未完成建档，请联系团队管理员");
   }
-  const p = await profileOf(data.user.id);
-  if (!p) throw new Error("账号未完成注册流程，请联系管理员");
-  return toClientUser(p);
+  return toClientUser(profile);
+}
+
+export async function restoreSession() {
+  const { data, error } = await supabase.auth.getSession();
+  if (error) throw error;
+  return data.session ? profileOf(data.session.user.id) : null;
+}
+
+function authFailure(error, fallback) {
+  const code = error.code;
+  const detail = error.message || "";
+  if (code === "email_address_not_authorized" || /email address not authorized/i.test(detail)) {
+    return new Error("邮件服务暂不支持向此邮箱发送确认信，请联系管理员检查发信配置。");
+  }
+  if (error.status === 429 || ["over_email_send_rate_limit", "over_request_rate_limit"].includes(code)) {
+    return new Error("请求次数已达上限，请稍后重试。若已申请注册，请先检查邮箱和垃圾邮件。");
+  }
+  if (["email_provider_disabled", "signup_disabled"].includes(code)) return new Error("邮箱注册暂未开放，请联系管理员。");
+  if (code === "weak_password") return new Error("密码强度不足，请使用更长的密码，包含字母、数字和符号。");
+  if (code === "email_address_invalid") return new Error("请使用能收到确认邮件的有效邮箱。");
+  if (["user_already_exists", "email_exists"].includes(code)) return new Error("该邮箱已注册，请切换到邮箱登录。");
+  if (/database error/i.test(detail)) return new Error("注册建档失败，请联系管理员检查账号注册迁移。");
+  if (/sending confirmation email/i.test(detail)) return new Error("确认邮件发送失败，请联系管理员检查邮件服务。");
+  if (error.status === 0 || /failed to fetch|network/i.test(detail)) return new Error("暂时无法连接账号服务，请检查网络后重试。");
+  return new Error(fallback);
+}
+
+export async function registerByEmail({ email, password, name, accountType }) {
+  if (!["student", "mentor"].includes(accountType)) throw new Error("请选择学生或导师账号");
+  const { data, error } = await supabase.auth.signUp({
+    email: email.trim().toLowerCase(),
+    password,
+    options: { data: { real_name: name?.trim(), account_type: accountType } },
+  });
+  if (error) throw authFailure(error, "注册未完成，请核对邮箱和密码后重试。");
+  if (!data.user) throw new Error("注册服务未返回账号信息，请稍后重试。");
+  // 开启邮箱确认时不读取业务表，也不假设已建立会话。
+  return data.session ? profileOf(data.session.user.id) : null;
+}
+
+export async function resendConfirmation(email) {
+  const { error } = await supabase.auth.resend({ type: "signup", email: email.trim().toLowerCase() });
+  if (error) throw authFailure(error, "暂时无法重新发送确认邮件，请稍后重试。");
+}
+
+export async function loginByEmail({ email, password }) {
+  const { data, error } = await supabase.auth.signInWithPassword({ email: email.trim().toLowerCase(), password });
+  if (error) {
+    if (error.code === "email_not_confirmed" || error.message.includes("Email not confirmed")) {
+      throw Object.assign(new Error("请先点击确认邮件中的链接，再登录。"), { code: "email_not_confirmed" });
+    }
+    if (error.code === "invalid_credentials" || error.message.includes("Invalid login")) throw new Error("邮箱或密码不正确");
+    throw authFailure(error, "登录未完成，请稍后重试。");
+  }
+  return profileOf(data.user.id);
 }
 
 export async function listFormalUsers() {
-  const { data, error } = await supabase
-    .from("profiles")
-    .select(profileColumns)
-    .order("created_at", { ascending: false });
-  if (error) throw new Error(error.message);
-  return (data || []).map(toClientUser);
+  const rows = await readProfile(supabase.from("profiles").select(profileColumns).in("role", ["student", "mentor"])
+    .order("created_at", { ascending: false }));
+  return rows.map(toClientUser);
 }
 
 export async function reviewUser(id, action) {
+  if (!["approve", "reject"].includes(action)) throw new Error("审核操作无效");
   const status = action === "approve" ? "approved" : "rejected";
-  const { error } = await supabase.from("profiles").update({ status }).eq("id", id);
-  if (error) throw new Error("审核失败：" + error.message);
-  return { id, status };
+  const row = await readProfile(supabase.from("profiles").update({ status })
+    .eq("id", id).eq("status", "pending").select("id, status").maybeSingle());
+  if (!row) throw new Error("该申请已处理或当前账号没有审核权限");
+  return row;
 }
 
 /* ---------- 学生核心数据（初心堂） ---------- */
@@ -230,7 +265,6 @@ export async function addVoice({ text, tag, scene }) {
 }
 
 /* ---------- 未接入：本地演示降级（页面不崩，控制台告警） ---------- */
-export const redeemInvite = localFallback("redeemInvite", mock.redeemInvite);
 export const getScientists = localFallback("getScientists", mock.getScientists);
 export const getVideos = localFallback("getVideos", mock.getVideos);
 export const saveVideo = localFallback("saveVideo", mock.saveVideo);
@@ -345,9 +379,3 @@ export const getSkillPacks = localFallback("getSkillPacks", mock.getSkillPacks);
 export const grantSkillPack = localFallback("grantSkillPack", mock.grantSkillPack);
 export const getSkillGrants = localFallback("getSkillGrants", mock.getSkillGrants);
 export const getMentorWeekStatus = localFallback("getMentorWeekStatus", mock.getMentorWeekStatus);
-
-async function profileOf(userId) {
-  const { data, error } = await supabase.from("profiles").select(profileColumns).eq("id", userId).maybeSingle();
-  if (error) throw new Error(error.message);
-  return data;
-}

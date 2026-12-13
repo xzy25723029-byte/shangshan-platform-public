@@ -1,5 +1,5 @@
 import { read, transaction } from "./demo-db";
-import { directory } from "./demo-directory";
+import { projectDirectory } from "./demo-directory";
 import { PHASES, CLOSED, nextPhase, emptyOpening, OPENING_TEXT_FIELDS, RESOURCE_KINDS, ACHIEVEMENT_KINDS, DISCUSSION_KINDS } from "./lifecycle";
 
 export function isMember(project, user) {
@@ -17,7 +17,7 @@ function visible(project, user) {
 function ensure(value, message) {
   if (!value) throw new Error(message);
 }
-const person = (id, role) => directory.find(p => p.id === id && p.role === role);
+const person = (directory, id, role) => directory.find(p => p.id === id && p.role === role);
 const now = () => new Date().toISOString();
 const text = (value, max, message) => {
   const result = String(value ?? "").trim();
@@ -26,17 +26,17 @@ const text = (value, max, message) => {
 };
 const uid = () => window.crypto.randomUUID();
 
-function setMentor(project, values, user) {
-  const mentor = person(values.mentor_id, "mentor");
+function setMentor(project, values, user, directory) {
+  const mentor = person(directory, values.mentor_id, "mentor");
   ensure(mentor && (user.role !== "mentor" || mentor.id === user.id), "请选择可分配的指导导师。");
   Object.assign(project, { mentor_id: mentor.id, mentor_name: mentor.name });
 }
-function assign(project, values, user) {
-  setMentor(project, values, user);
-  const owner = person(values.owner_id, "student");
+function assign(project, values, user, directory) {
+  setMentor(project, values, user, directory);
+  const owner = person(directory, values.owner_id, "student");
   ensure(owner, "请选择可分配的成员和导师。");
   const members = [...new Set([owner.id, ...(values.student_ids || [])])].map(id => {
-    const student = person(id, "student");
+    const student = person(directory, id, "student");
     ensure(student, "请选择名单内的学生。");
     const existing = project.members.find(m => m.id === id);
     const role = id === owner.id ? "负责人" : existing?.role && existing.role !== "负责人" ? existing.role : "成员";
@@ -95,6 +95,10 @@ function summary(p, user) {
 }
 
 export async function demoWorkflow(user, operation, payload) {
+  const directory = projectDirectory();
+  if (user.mode === "formal" && ["student", "mentor"].includes(user.role)) {
+    ensure(person(directory, user.id, user.role), "账号审核通过后才能使用大创平台。");
+  }
   const reads = ["list", "detail", "directory", "my_invitations", "search_students"].includes(operation);
   return transaction(["projects", "submissions"], reads ? "readonly" : "readwrite", async tx => {
     const store = tx.objectStore("projects");
@@ -130,8 +134,8 @@ export async function demoWorkflow(user, operation, payload) {
       const project = { id, name: text(payload.name, 120), type: text(type, 80), field: text(field, 80),
         abstract: text(abstract, 3000), started_at, status: "active", owner_id: null, owner_name: "",
         members: [], tasks: [], stages: [], ...lifecycleDefaults() };
-      if (payload.owner_id) assign(project, payload, user);
-      else setMentor(project, payload, user);
+      if (payload.owner_id) assign(project, payload, user, directory);
+      else setMentor(project, payload, user, directory);
       store.add(project);
       return { id };
     }
@@ -142,7 +146,8 @@ export async function demoWorkflow(user, operation, payload) {
       ensure(invite.status === "pending", "该邀请已处理。");
       Object.assign(invite, { status: payload.accept ? "accepted" : "declined", responded_at: now() });
       if (payload.accept && !project.members.some(m => m.id === user.id)) {
-        const student = person(user.id, "student") || user;
+        const student = person(directory, user.id, "student");
+        ensure(student, "请选择名单内的学生账号。");
         const lead = !project.owner_id;
         project.members.push({ id: user.id, name: student.name, avatar: student.avatar, role: lead ? "负责人" : "成员", duty: "" });
         if (lead) Object.assign(project, { owner_id: user.id, owner_name: student.name });
@@ -207,7 +212,7 @@ export async function demoWorkflow(user, operation, payload) {
           ensure(ids.length && ids.length <= 30, "请选择要邀请的学生。");
           const message = text(payload.message, 300);
           for (const id of ids) {
-            const student = person(id, "student");
+            const student = person(directory, id, "student");
             ensure(student, "请选择名单内的学生账号。");
             if (project.members.some(m => m.id === id) || project.invitations.some(i => i.student_id === id && i.status === "pending")) continue;
             project.invitations.push({ id: uid(), student_id: id, student_name: student.name, invited_by: user.id,
@@ -348,7 +353,7 @@ export async function demoWorkflow(user, operation, payload) {
         }
       }
       ensure(manages, "仅课题管理人员可执行此操作。");
-      if (operation === "assign") { assign(project, payload, user); return { id: project.id }; }
+      if (operation === "assign") { assign(project, payload, user, directory); return { id: project.id }; }
       if (operation === "save_task") {
         const task = { id: payload.id, title: payload.name, status: payload.status,
           stage_id: payload.stage_id || null, assignee_id: payload.assignee_id || null, due_date: payload.due_date || null };

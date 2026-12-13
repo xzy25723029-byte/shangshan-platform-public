@@ -77,7 +77,7 @@ export async function redeemInvite(code) {
   return { ...demo, invited: true };
 }
 
-/* ---------- 正式模式：邮箱注册（内部使用，邀请码必填）+ 管理员审核 ---------- */
+/* ---------- 本机模拟邮箱注册和管理员审核 ---------- */
 const FORMAL_USERS_KEY = "ss_formal_users";
 const readFormalUsers = () => {
   try {
@@ -88,58 +88,104 @@ const readFormalUsers = () => {
 };
 const writeFormalUsers = (list) => localStorage.setItem(FORMAL_USERS_KEY, JSON.stringify(list));
 
-export async function registerByEmail({ email, password, name, invite }) {
+// 模拟注册只在当前浏览器使用，避免把新密码明文留在本机。
+async function demoPasswordHash(password, salt) {
+  const encoder = new window.TextEncoder();
+  const key = await window.crypto.subtle.importKey("raw", encoder.encode(password), "PBKDF2", false, ["deriveBits"]);
+  const bits = await window.crypto.subtle.deriveBits({
+    name: "PBKDF2", salt: encoder.encode(salt), iterations: 600000, hash: "SHA-256",
+  }, key, 256);
+  return window.btoa(String.fromCharCode(...new Uint8Array(bits)));
+}
+
+// 只有审核通过的师生可以进入课题成员目录。
+export function listApprovedDemoProfiles() {
+  return readFormalUsers()
+    .filter(user => user.status === "approved" && ["student", "mentor"].includes(user.role))
+    .map(({ id, name, role, grade, avatar }) => ({ id, name, role, grade, avatar }));
+}
+
+export async function registerByEmail({ email, password, name, accountType }) {
   await delay(400);
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) throw new Error("请输入正确的邮箱地址");
   if (!password || password.length < 6) throw new Error("密码至少 6 位");
-  const code = (invite || "").trim().toUpperCase();
-  const role = inviteCodes[code];
-  if (!role) throw new Error("邀请码无效——本平台仅供团队内部使用，请向管理员获取邀请码");
-  if (role !== "student") throw new Error("学员注册请使用学生邀请码");
+  if (!["student", "mentor"].includes(accountType)) throw new Error("请选择学生或导师账号");
+  const id = window.crypto.randomUUID();
+  const passwordHash = await demoPasswordHash(password, id);
   const users = readFormalUsers();
   if (users.some((u) => u.email === email.trim().toLowerCase())) throw new Error("该邮箱已注册，请直接登录");
   const user = {
-    id: "f" + Date.now(),
+    id,
     email: email.trim().toLowerCase(),
-    password, // mock 环境明文存储；接入 Supabase 后改为 Auth 密码哈希
+    passwordHash,
     name: (name || "").trim() || email.split("@")[0],
-    role: "student",
-    grade: "环境工程 · 新生",
+    role: accountType,
+    grade: accountType === "mentor" ? "指导导师" : "环境工程 · 新生",
     avatar: "avatar-user.png",
     mode: "formal",
     status: "pending", // 待审核：管理员通过后方可进入平台
-    invite: code,
     createdAt: new Date().toISOString().slice(0, 10),
   };
   users.push(user);
   writeFormalUsers(users);
-  return { ...user };
+  return publicProfile(user);
+}
+
+function withoutCredentials({ password: _password, passwordHash: _hash, ...profile }) {
+  return profile;
+}
+
+function publicProfile(user) {
+  const profile = withoutCredentials(user);
+  if (profile.status === "rejected") throw new Error("申请未通过，请联系管理员复核。");
+  return profile;
+}
+
+export function restoreFormalUser(id) {
+  const current = readFormalUsers().find(user => user.id === id);
+  return current ? publicProfile(current) : null;
 }
 
 export async function loginByEmail({ email, password }) {
   await delay(400);
   const user = readFormalUsers().find((u) => u.email === (email || "").trim().toLowerCase());
   if (!user) throw new Error("该邮箱未注册，请先完成注册");
-  if (user.password !== password) throw new Error("密码不正确");
-  return { ...user };
+  // 兼容旧演示账号，成功登录后替换旧密码字段。
+  const hash = await demoPasswordHash(password, user.id);
+  if (user.passwordHash ? user.passwordHash !== hash : user.password !== password) throw new Error("密码不正确");
+  if (!user.passwordHash) {
+    const accounts = readFormalUsers();
+    const current = accounts.find(item => item.id === user.id);
+    if (!current || current.password !== password) throw new Error("账号已变更，请重新登录");
+    delete current.password;
+    current.passwordHash = hash;
+    writeFormalUsers(accounts);
+    return publicProfile(current);
+  }
+  return publicProfile(user);
 }
 
-/* 审核：待审核列表 / 通过 / 拒绝（正式学员） */
+function canReview(role) {
+  const actor = JSON.parse(localStorage.getItem("ss_session") || "null")?.role;
+  return actor === "super_admin" || (actor === "admin" && role === "student");
+}
+
 export async function listFormalUsers() {
   await delay(300);
   return readFormalUsers()
-    .slice()
+    .filter(u => canReview(u.role))
     .sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1))
-    .map(({ password: _p, ...u }) => u);
+    .map(withoutCredentials);
 }
 export async function reviewUser(id, action) {
   await delay(300);
   const users = readFormalUsers();
   const u = users.find((x) => x.id === id);
-  if (!u) throw new Error("用户不存在");
+  if (!u || u.status !== "pending" || !canReview(u.role)) throw new Error("该申请已处理或当前账号没有审核权限");
+  if (!["approve", "reject"].includes(action)) throw new Error("审核操作无效");
   u.status = action === "approve" ? "approved" : "rejected";
   writeFormalUsers(users);
-  return { ...u };
+  return { id: u.id, status: u.status };
 }
 
 /* ---------- 初心堂 ---------- */
