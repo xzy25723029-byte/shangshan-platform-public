@@ -1,6 +1,6 @@
 import { read, transaction } from "./demo-db";
 import { projectDirectory } from "./demo-directory";
-import { PHASES, CLOSED, nextPhase, emptyOpening, OPENING_TEXT_FIELDS, RESOURCE_KINDS, ACHIEVEMENT_KINDS, DISCUSSION_KINDS } from "./lifecycle";
+import { PHASES, CLOSED, ABSTRACT_LIMIT, nextPhase, emptyOpening, OPENING_TEXT_FIELDS, RESOURCE_KINDS, ACHIEVEMENT_KINDS, DISCUSSION_KINDS } from "./lifecycle";
 
 export function isMember(project, user) {
   return user?.role === "student" && project?.members.some(person => person.id === user.id);
@@ -131,7 +131,7 @@ export async function demoWorkflow(user, operation, payload) {
       ensure(user.role === "mentor" && payload.name?.trim(), "无权创建课题或名称为空。");
       const { id, type, field, abstract, started_at } = payload;
       const project = { id, name: text(payload.name, 120), type: text(type, 80), field: text(field, 80),
-        abstract: text(abstract, 3000), started_at, status: "active", owner_id: null, owner_name: "",
+        abstract: text(abstract, ABSTRACT_LIMIT), started_at, status: "active", owner_id: null, owner_name: "",
         members: [], tasks: [], stages: [], ...lifecycleDefaults() };
       if (payload.owner_id) assign(project, payload, user, projectDirectory(user.id));
       else setMentor(project, payload, user, directory);
@@ -196,6 +196,17 @@ export async function demoWorkflow(user, operation, payload) {
 
     function run() {
       switch (operation) {
+        case "save_abstract": {
+          ensure(manages || (member && project.owner_id === user.id), "仅学生负责人和指导导师可编辑课题摘要。");
+          ensure(project.phase !== CLOSED && project.status !== "archived", "课题已结项或归档，无法修改摘要。");
+          ensure(typeof payload.abstract === "string" && payload.abstract.trim(), "请填写课题摘要。");
+          const abstract = text(payload.abstract, ABSTRACT_LIMIT);
+          if (payload.expected_abstract !== (project.abstract ?? "")) {
+            throw Object.assign(new Error("课题摘要已更新，请核对最新内容。"), { code: "40001" });
+          }
+          project.abstract = abstract;
+          return { id: project.id, abstract };
+        }
         case "task_status": {
           const task = project.tasks.find(t => t.id === payload.id);
           ensure(task && (manages || (member && task.assignee_id === user.id)), "无权更新这项任务。");

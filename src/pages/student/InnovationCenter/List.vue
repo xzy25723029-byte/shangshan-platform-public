@@ -163,7 +163,7 @@ onMounted(loadProjects);
         </header>
 
         <h2>{{ p.name }}</h2>
-        <p>{{ p.abstract || "暂无课题摘要，进入课题后可继续补充完善。" }}</p>
+        <p>{{ p.abstract?.trim() || "暂无课题摘要。" }}</p>
 
         <div class="pc-track" aria-label="阶段进度">
           <span v-for="ph in PHASES" :key="ph.key" :class="phaseStepState(p, ph)">
@@ -194,7 +194,7 @@ onMounted(loadProjects);
 }
 .invite-meta { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 6px; }
 .invite-card h3 { margin: 0; font-size: 16px; color: var(--ink); }
-.invite-abs { margin: 6px 0 0; font-size: 12px; color: var(--body); line-height: 1.6; }
+.invite-abs { margin: 6px 0 0; font-size: 12px; color: var(--body); line-height: 1.6; overflow-wrap: anywhere; }
 .invite-msg { margin: 6px 0 0; font-size: 12px; color: var(--teal); font-weight: 600; }
 .pc-prereq {
   padding: 13px 18px; margin-bottom: 14px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
@@ -224,7 +224,10 @@ onMounted(loadProjects);
 .pc-tags { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .pc-field { font-size: 12px; color: var(--muted); }
 .pc-card h2 { margin: 0; font-size: 18px; color: var(--ink); line-height: 1.45; }
-.pc-card > p { margin: 0; font-size: 13px; line-height: 1.75; color: var(--body); flex: 1; }
+.pc-card > p {
+  margin: 0; font-size: 13px; line-height: 1.75; color: var(--body); flex: 1; overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden;
+}
 .pc-track {
   display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px;
   padding: 9px 12px; border-radius: 9px; background: var(--bg-soft);

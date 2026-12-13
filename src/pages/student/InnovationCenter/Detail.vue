@@ -15,7 +15,7 @@ import ProjectBoard from "../../../components/project/ProjectBoard.vue";
 import ProjectStages from "../../../components/project/ProjectStages.vue";
 import ProjectAssistant from "../../../components/project/ProjectAssistant.vue";
 import StageMaterials from "../../../features/stage-materials/StageMaterials.vue";
-import SectionTitle from "../../../components/common/SectionTitle.vue";
+import ProjectAbstract from "../../../components/project/ProjectAbstract.vue";
 import "../../../styles/innovation.css";
 import {
   ArrowLeft, ClipboardText, Target, UserCircle, ChalkboardTeacher, CalendarDots, WechatLogo,
@@ -49,8 +49,7 @@ const discussionTitles = {
 let requestNumber = 0;
 const loading = ref(true);
 const loadError = ref(false);
-const abstractDialog = ref(false);
-
+const abstractPanel = ref(null);
 
 async function loadProject() {
   const id = route.params.id;
@@ -75,6 +74,13 @@ watch(() => route.params.id, () => {
 }, { immediate: true });
 
 
+function abstractSaved({ id, abstract }) {
+  if (project.value?.id !== id) return;
+  project.value.abstract = abstract;
+  // 若其它面板正在刷新课题，避免较早发出的请求用旧值覆盖刚保存的摘要。
+  if (loading.value) void loadProject();
+}
+
 async function scrollToId(id) {
   await nextTick();
   const target = document.getElementById(id);
@@ -83,6 +89,10 @@ async function scrollToId(id) {
 }
 
 async function locateCheck(item) {
+  if (item.target === "project-abstract") {
+    await abstractPanel.value?.startEdit();
+    return;
+  }
   if (item.section) openingPanel.value?.showSection(item.section);
   if (item.version) {
     materialPanel.value?.showVersion(item.version);
@@ -193,15 +203,12 @@ function jumpTeam() {
     <!-- 8. 任务看板 -->
     <ProjectBoard :key="'board-' + project.id" :project="project" @changed="loadProject" />
 
-    <section class="card abstract-card" aria-label="课题摘要">
-      <SectionTitle title="课题摘要" action="查看完整摘要" @action-click="abstractDialog = true" />
-      <p>{{ project.abstract || "暂无课题摘要。" }}</p>
-    </section>
+    <ProjectAbstract
+      ref="abstractPanel" :key="'abstract-' + project.id" :project="project"
+      @saved="abstractSaved" @refresh="loadProject"
+    />
     <ProjectWorkspace :key="'workspace-' + project.id" :project="project" />
     <ProjectAssistant v-if="canAsk" :key="project.id" class="innovation-card" :project="project" />
-    <el-dialog v-model="abstractDialog" title="课题摘要" width="min(520px, 92vw)">
-      <p class="dlg-abs">{{ project.abstract || "暂无课题摘要。" }}</p>
-    </el-dialog>
   </div>
   <div v-else class="card project-message">
     <p v-if="loading" role="status">正在读取课题…</p>
@@ -233,6 +240,5 @@ function jumpTeam() {
 .project-archive { margin-bottom: 14px; }
 .project-archive > summary { cursor: pointer; color: var(--deep); font-weight: 600; padding: 10px 0; }
 
-.project-message, .abstract-card { padding: 16px 20px; }
-.abstract-card p, .dlg-abs { margin: 6px 0 0; color: var(--body); font-size: 13px; line-height: 1.8; }
+.project-message { padding: 16px 20px; }
 </style>

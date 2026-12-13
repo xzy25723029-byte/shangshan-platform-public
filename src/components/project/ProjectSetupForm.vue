@@ -2,6 +2,7 @@
 import { computed, ref } from "vue";
 import { innovationApi } from "../../api/innovation";
 import { useAuthStore } from "../../stores/auth";
+import { ABSTRACT_LIMIT } from "../../features/projects/lifecycle";
 
 const props = defineProps({ project: Object });
 const emit = defineEmits(["saved", "cancel"]);
@@ -70,7 +71,7 @@ void loadUsers();
           <label>所属领域 <input v-model.trim="form.field" maxlength="80" /></label>
           <label>立项日期 <input v-model="form.started_at" type="date" /></label>
         </div>
-        <label>课题摘要 <textarea v-model.trim="form.abstract" maxlength="3000" rows="3" /></label>
+        <label>课题摘要 <textarea v-model.trim="form.abstract" :maxlength="ABSTRACT_LIMIT" rows="3" /></label>
       </template>
       <div class="innovation-fields">
         <label>{{ project ? "学生负责人" : "学生负责人（可稍后通过邀请确定）" }}
