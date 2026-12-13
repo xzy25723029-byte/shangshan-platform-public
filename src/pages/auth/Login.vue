@@ -11,7 +11,7 @@ const router = useRouter();
 const route = useRoute();
 
 // 本地可切换演示账号和模拟注册，云端只展示邮箱注册与登录。
-const mode = computed(() => useMock && route.query.mode !== "register" ? "test" : "formal");
+const mode = computed(() => useMock && !["register", "login"].includes(route.query.mode) ? "test" : "formal");
 const username = ref("limingyuan");
 const password = ref("");
 const submitting = ref(false);
@@ -26,7 +26,11 @@ const resendWait = ref(0);
 let timer;
 onUnmounted(() => clearInterval(timer));
 const testTab = ref("demo"); // demo | form（测试模式子标签）
-const formalTab = ref("register"); // register | login（正式模式子标签）
+const formalTab = ref(route.query.mode === "login" ? "login" : "register");
+watch(() => route.query.mode, next => {
+  formalTab.value = next === "login" ? "login" : "register";
+  auth.error = "";
+});
 
 const roleLabel = { student: "学生", mentor: "导师" };
 const needsMentor = computed(() => mode.value === "formal" && formalTab.value === "register" && accountType.value === "student");
@@ -227,6 +231,7 @@ async function formalSubmit() {
         </div>
 
         <form class="login-form formal-form" @submit.prevent="formalSubmit">
+          <p v-if="auth.notice && formalTab === 'login'" class="confirmation" role="status">{{ auth.notice }}</p>
           <fieldset v-if="formalTab === 'register'" class="account-types" :disabled="submitting">
             <legend>账号类型</legend>
             <div>

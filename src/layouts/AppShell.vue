@@ -1,6 +1,6 @@
 <script setup>
 import { ref, computed, watch, onUnmounted } from "vue";
-import { useRoute } from "vue-router";
+import { useRoute, useRouter } from "vue-router";
 import { useAuthStore } from "../stores/auth";
 import { studentNav, mentorNav } from "../router/nav";
 import { useRegistrationStore } from "../stores/registrations";
@@ -12,6 +12,7 @@ import { ListBullets } from "@/icons";
 
 const auth = useAuthStore();
 const route = useRoute();
+const router = useRouter();
 
 const registrations = useRegistrationStore();
 const app = useAppStore();
@@ -25,16 +26,24 @@ function refreshAccounts() {
   if (auth.isMentor) registrations.refresh(!!route.meta.directory);
 }
 
-function syncAccounts(event) {
-  if (event.key === "ss_formal_users") refreshAccounts();
+async function syncAccounts(event) {
+  if (event.type === "storage" && event.key !== "ss_formal_users") return;
+  if (!auth.isMentor) return;
+  await auth.refreshAccess();
+  if (!auth.isMentor || (route.meta.platformOnly && !auth.canManagePlatform)) {
+    registrations.clear();
+    await router.replace(auth.user ? auth.homePath() : "/login");
+    return;
+  }
+  refreshAccounts();
 }
 
 if (auth.isMentor) {
   watch(() => route.path, refreshAccounts, { immediate: true });
-  window.addEventListener("focus", refreshAccounts);
+  window.addEventListener("focus", syncAccounts);
   window.addEventListener("storage", syncAccounts);
   onUnmounted(() => {
-    window.removeEventListener("focus", refreshAccounts);
+    window.removeEventListener("focus", syncAccounts);
     window.removeEventListener("storage", syncAccounts);
     registrations.clear();
     app.wecomOpen = false;
@@ -72,7 +81,7 @@ watch(() => route.fullPath, () => { navOpen.value = false; });
         <small>数据来源：校内河流生态监测平台<br />更新于 10:30</small>
       </div>
       <div v-else class="sensor-card">
-        <div class="sensor-head"><strong>导师工作台</strong><span v-if="auth.canManagePlatform">平台管理</span></div>
+        <div class="sensor-head"><strong>导师工作台</strong><span v-if="auth.canManagePlatform">{{ auth.isPlatformOwner ? "平台负责人" : "平台管理" }}</span></div>
         <small>{{ auth.user?.name }} · {{ auth.canManagePlatform ? "全平台账号管理" : "指导学生管理" }}</small>
       </div>
     </aside>

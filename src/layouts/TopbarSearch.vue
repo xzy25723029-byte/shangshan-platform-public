@@ -19,7 +19,7 @@ async function logout() {
   router.push("/login");
 }
 
-const roleLabel = () => auth.isStudent ? "学生" : auth.canManagePlatform ? "导师 · 平台管理" : "导师";
+const roleLabel = () => auth.isStudent ? "学生" : auth.isPlatformOwner ? "平台负责人" : auth.canManagePlatform ? "导师 · 平台管理" : "导师";
 
 /* 资源中心快捷入口（按角色展示） */
 const resourceEntries = () => {

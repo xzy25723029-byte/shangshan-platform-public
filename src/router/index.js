@@ -86,6 +86,7 @@ const router = createRouter({
 router.beforeEach(async (to) => {
   const auth = useAuthStore();
   if (!auth.user) await auth.restore();
+  else if (to.meta.platformOnly) await auth.refreshAccess();
 
   const isGuest = to.matched.some((r) => r.meta.guest);
   if (!auth.user && !isGuest) return { path: "/login", query: { redirect: to.fullPath } };

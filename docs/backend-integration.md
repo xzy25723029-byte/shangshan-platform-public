@@ -22,7 +22,7 @@
 
 ## 二、接入步骤
 
-1. 确认目标为大创项目，按[大创联调手册](大创联调手册.md)执行本仓库缺少的迁移至 0017。已有站点需同时停用旧版 `validate-invite` 注册函数，或用仓库内返回 410 的版本替换。不要重新执行已应用的迁移。
+1. 确认目标为大创项目，按[大创联调手册](大创联调手册.md)执行本仓库缺少的迁移至 0018。已有站点需同时停用旧版 `validate-invite` 注册函数，或用仓库内返回 410 的版本替换。不要重新执行已应用的迁移。
 2. **复制 `.env.example` 为 `.env`**，填写：
    ```env
    VITE_USE_MOCK=false
@@ -35,11 +35,26 @@
    supabase secrets set AI_MENTOR_API_KEY=<平台 LLM 密钥>
    supabase functions deploy ai-mentor
    supabase functions deploy storage-signed
+   supabase functions deploy platform-access
    ```
 4. **创建 Storage bucket**：`shangshan-files`（private）。
 5. **本地运行**：`npm run dev`（此时页面数据走 `src/api/supabase.js`，按 `src/api/mock.js` 的函数签名逐个对接真实查询）。
-6. 新库需通过受信任的后台核实首位导师身份，将其 `profiles` 档案设为 `role=mentor`、`status=approved`、`can_manage_platform=true`。升级时原平台管理员获得该权限，原内容管理员变为普通导师。用户注册时无法自行授予管理权限。
+6. 按下面的步骤指定首位负责人。升级已有数据库时，原有的管理导师保留管理权限，需单独确认唯一负责人。
 7. 用 `node scripts/test-formal.mjs` 验证隔离的云端接口模拟，用 `node scripts/test-review.mjs` 和 `node scripts/qa-project-directory.mjs` 验证本地审核和课题成员目录。数据库回归文件 `scripts/test-account-signup.sql` 只在临时测试库执行。
+
+### 首次指定负责人
+
+1. 在目标 Supabase 项目中应用至 `0018_platform_owner.sql`，部署 `platform-access`。在 Auth 设置中配置正式站点地址与邮件回跳地址，开启邮箱验证和 Secure Email Change，先在测试环境验证邮件可以到达。登录邮箱变更通过 [Supabase Auth](https://supabase.com/docs/reference/javascript/auth-updateuser) 完成。
+2. 在正式站提交首位导师申请，可在没有其他导师时提交。若沿用已注册的学生账号，本操作会将其转为已审核导师并清除个人指导关系。先核实本人、指定邮箱归属和生产 Auth 用户 UUID。若曾允许免验证注册，需独立核验邮箱所有权，不能只看自动确认时间。
+3. 仅由可信运维人员在受控 SQL 会话执行一次以下参数化调用。用目标账号实际 UUID 和核验过的登录邮箱分别绑定两个参数。不要把实际参数和服务密钥写进仓库或前端。
+
+```sql
+select public.bootstrap_platform_owner($1::uuid, $2::text);
+```
+
+4. 首次指定后通过「系统管理」检查负责人和权限记录。重复初始化会被拒绝。管理权限变更与交接经 `platform-access` 校验近期密码会话，数据库再核对当前唯一负责人、导师审核状态和邮箱。写入 RPC 仅对受信后端开放。客户端只向 Auth 提交密码。
+5. 本人改邮箱时按验证邮件提示完成确认。接任人须先拥有独立的已审核导师账号，移交成功后原负责人恢复普通导师。交接不转移密码、个人资料或原有课题。
+6. 本地运行 `node scripts/qa-platform-owner.mjs`、`node scripts/qa-platform-owner-mock.mjs`、`node scripts/qa-platform-owner-remote.mjs` 和 `node scripts/test-platform-access.mjs` 可验收两种模式与云函数。临时数据库使用 `scripts/test-platform-owner.sql`，不在生产库执行测试。
 
 ## 三、权限模型速查（RLS 已实现）
 

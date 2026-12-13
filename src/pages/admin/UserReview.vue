@@ -1,15 +1,17 @@
 <script setup>
 import { computed, ref } from "vue";
-import { useRoute } from "vue-router";
+import { useRoute, useRouter } from "vue-router";
 import { ElMessage } from "element-plus";
 import { api, useMock } from "../../api";
 import { useAuthStore } from "../../stores/auth";
 import { useRegistrationStore } from "../../stores/registrations";
+import PlatformAccess from "./PlatformAccess.vue";
 import { ArrowsClockwise, Check, X, UsersThree, MagnifyingGlass } from "@/icons";
 
 const auth = useAuthStore();
 const directory = useRegistrationStore();
 const route = useRoute();
+const router = useRouter();
 const reviewing = computed(() => route.path === "/mentor/registrations");
 const system = computed(() => route.path === "/mentor/system");
 const students = computed(() => route.path === "/mentor/students");
@@ -19,6 +21,7 @@ const tab = ref("pending");
 const role = ref("");
 const busy = ref(false);
 const editing = ref("");
+const access = ref(null);
 const mentorId = ref("");
 const statusLabel = { pending: "待审核", approved: "已通过", rejected: "已拒绝" };
 
@@ -32,7 +35,7 @@ const description = computed(() => {
 
 const names = computed(() => new Map(directory.approvedMentors.map(u => [u.id, u.name])));
 function mentorName(u) {
-  if (u.role === "mentor") return u.canManagePlatform ? "平台管理" : "—";
+  if (u.role === "mentor") return u.isPlatformOwner ? "平台负责人" : u.canManagePlatform ? "平台管理" : "普通导师";
   if (u.mentorId === auth.user?.id) return auth.user.name;
   return names.value.get(u.mentorId) || (u.mentorId ? "导师不可用" : "未分配");
 }
@@ -54,9 +57,23 @@ function canReview(u) {
     (auth.canManagePlatform || (u.role === "student" && u.mentorId === auth.user?.id));
 }
 
+function canChangeAccess(u) {
+  return system.value && auth.isPlatformOwner && u.role === "mentor" && u.status === "approved" &&
+    !u.isPlatformOwner && u.id !== auth.user.id;
+}
+
 function canAssign(u) {
   return auth.canManagePlatform && u.role === "student" && u.status !== "rejected" &&
     (!useMock || u.mode === "formal") && (system.value || (reviewing.value && !u.mentorId && u.status === "pending"));
+}
+
+async function refresh() {
+  await auth.refreshAccess();
+  if (!auth.isMentor || (system.value && !auth.canManagePlatform)) {
+    directory.clear();
+    return router.replace(auth.user ? auth.homePath() : "/login");
+  }
+  await Promise.all([directory.refresh(), access.value?.loadLog()]);
 }
 
 async function update(action, message) {
@@ -93,11 +110,12 @@ function assign(u) {
         <h1>{{ route.meta.title }}</h1>
         <p>{{ description }}</p>
       </div>
-      <button class="text-link" type="button" :disabled="busy || directory.loading" @click="directory.refresh()">
+      <button class="text-link" type="button" :disabled="busy || directory.loading" @click="refresh">
         <ArrowsClockwise :size="16" />刷新
       </button>
     </div>
 
+    <PlatformAccess v-if="system && auth.canManagePlatform" ref="access" />
     <div class="card accounts">
       <div class="tools">
         <div v-if="reviewing" class="tabs">
@@ -148,7 +166,7 @@ function assign(u) {
             <td v-if="students" data-label="专业年级">{{ u.grade || "—" }}</td>
             <td v-else data-label="账号类型">{{ u.role === "mentor" ? "导师" : "学生" }}</td>
             <td v-if="!students" data-label="指导导师 / 权限">
-              <span v-if="u.canManagePlatform" class="management">平台管理</span>
+              <span v-if="u.canManagePlatform" class="management">{{ mentorName(u) }}</span>
               <span v-else>{{ mentorName(u) }}</span>
             </td>
             <td data-label="注册日期">{{ u.createdAt || "—" }}</td>
@@ -167,11 +185,14 @@ function assign(u) {
                   <button class="positive" :disabled="busy" @click="review(u, 'approve')"><Check :size="14" />通过</button>
                   <button class="negative" :disabled="busy" @click="review(u, 'reject')"><X :size="14" />拒绝</button>
                 </template>
+                <button v-if="canChangeAccess(u)" :disabled="busy || directory.loading" @click="access.manage(u)">
+                  {{ u.canManagePlatform ? "撤销管理权限" : "授予管理权限" }}
+                </button>
                 <button v-if="canAssign(u)" :disabled="busy" @click="editing = u.id; mentorId = u.mentorId || ''">
                   {{ u.mentorId ? "更换导师" : "分配导师" }}
                 </button>
                 <router-link v-if="system && u.status === 'pending'" :to="{ path: '/mentor/registrations', query: { id: u.id } }">去审核</router-link>
-                <span v-if="!canAssign(u) && !canReview(u) && u.status !== 'pending'">{{ reviewing ? "已处理" : "—" }}</span>
+                <span v-if="!canChangeAccess(u) && !canAssign(u) && !canReview(u) && u.status !== 'pending'">{{ reviewing ? "已处理" : "—" }}</span>
               </div>
             </td>
           </tr>

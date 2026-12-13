@@ -17,13 +17,20 @@ const delay = (ms = 200) => new Promise((r) => setTimeout(r, ms));
 export const demoAccounts = [
   { id: "u1", username: "limingyuan", name: "李明远", role: "student", mentorId: "u2", grade: "环境工程 2022级", avatar: "avatar-user.png" },
   { id: "u2", username: "zhangtao", name: "张涛", role: "mentor", grade: "环境工程学院 · 教授", avatar: "avatar-2.png" },
-  { id: "u4", username: "super-admin", name: "王晓林", role: "mentor", canManagePlatform: true, grade: "环境工程学院 · 教授", avatar: "avatar-6.png" },
-].map(account => ({ status: "approved", mentorId: null, canManagePlatform: false, ...account }));
+  { id: "u4", username: "super-admin", name: "王晓林", role: "mentor", grade: "环境工程学院 · 教授", avatar: "avatar-6.png" },
+].map(account => ({
+  status: "approved", mentorId: null, isPlatformOwner: false, ...account,
+  get canManagePlatform() {
+    if (account.role !== "mentor") return false;
+    const owner = readFormalUsers().find(user => user.isPlatformOwner);
+    return owner ? owner.platformAccess?.demoManagers?.includes(account.id) === true : account.id === "u4";
+  },
+}));
 
 // 旧内容管理员保留原 ID，只有普通导师权限，不再出现在演示入口中。
 const legacyMentor = {
   id: "u3", username: "content-admin", name: "林晓", role: "mentor", grade: "指导导师", avatar: "avatar-5.png",
-  status: "approved", mentorId: null, canManagePlatform: false,
+  status: "approved", mentorId: null, canManagePlatform: false, isPlatformOwner: false,
 };
 
 /* ---------- 内存数据库 ---------- */
@@ -73,14 +80,25 @@ export async function logout() {
 
 /* ---------- 本机模拟邮箱注册和导师审核 ---------- */
 const FORMAL_USERS_KEY = "ss_formal_users";
-const readFormalUsers = () => {
-  try {
-    return JSON.parse(localStorage.getItem(FORMAL_USERS_KEY)) || [];
-  } catch {
-    return [];
-  }
-};
+function readFormalUsers() {
+  const users = JSON.parse(localStorage.getItem(FORMAL_USERS_KEY) ?? "[]");
+  if (!Array.isArray(users)) throw new Error("本地账号记录异常，请检查浏览器数据。");
+  return users;
+}
 const writeFormalUsers = (list) => localStorage.setItem(FORMAL_USERS_KEY, JSON.stringify(list));
+
+// 同源多标签页串行写入。回调内重新读取最新档案，不使用密码校验前的快照覆盖其他变更。
+function editAccounts(update) {
+  const edit = () => update(readFormalUsers());
+  return window.navigator?.locks ? window.navigator.locks.request(FORMAL_USERS_KEY, edit) : edit();
+}
+
+const normalizedEmail = email => String(email ?? "").trim().toLowerCase();
+function validEmail(email) {
+  const address = normalizedEmail(email);
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(address)) throw new Error("请输入正确的邮箱地址");
+  return address;
+}
 
 // 模拟注册只在当前浏览器使用，避免把新密码明文留在本机。
 async function demoPasswordHash(password, salt) {
@@ -112,33 +130,33 @@ export async function listRegistrationMentors() {
 
 export async function registerByEmail({ email, password, name, accountType, mentorId }) {
   await delay(400);
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) throw new Error("请输入正确的邮箱地址");
+  const address = validEmail(email);
   if (!password || password.length < 6) throw new Error("密码至少 6 位");
   if (!["student", "mentor"].includes(accountType)) throw new Error("请选择学生或导师账号");
   const id = window.crypto.randomUUID();
   const passwordHash = await demoPasswordHash(password, id);
-  const users = readFormalUsers();
-  const mentor = accountType === "student" && registrationMentors(users).find(user => user.id === mentorId);
-  if (accountType === "student" && !mentor) throw new Error("请选择已通过审核的指导导师");
-  if (users.some((u) => u.email === email.trim().toLowerCase())) throw new Error("该邮箱已注册，请直接登录");
-  const user = {
-    id,
-    email: email.trim().toLowerCase(),
-    passwordHash,
-    name: (name || "").trim() || email.split("@")[0],
-    role: accountType,
-    mentorId: mentor?.id ?? null,
-    mentorName: mentor?.name ?? "",
-    canManagePlatform: false,
-    grade: accountType === "mentor" ? "指导导师" : "环境工程 · 新生",
-    avatar: "avatar-user.png",
-    mode: "formal",
-    status: "pending",
-    createdAt: new Date().toISOString().slice(0, 10),
-  };
-  users.push(user);
-  writeFormalUsers(users);
-  return publicProfile(user);
+  return editAccounts(users => {
+    const mentor = accountType === "student" && registrationMentors(users).find(user => user.id === mentorId);
+    if (accountType === "student" && !mentor) throw new Error("请选择已通过审核的指导导师");
+    if (users.some(u => normalizedEmail(u.email) === address)) throw new Error("该邮箱已注册，请直接登录");
+    const user = {
+      id, email: address, passwordHash,
+      name: (name || "").trim() || address.split("@")[0],
+      role: accountType,
+      mentorId: mentor?.id ?? null,
+      mentorName: mentor?.name ?? "",
+      canManagePlatform: false,
+      isPlatformOwner: false,
+      grade: accountType === "mentor" ? "指导导师" : "环境工程 · 新生",
+      avatar: "avatar-user.png",
+      mode: "formal",
+      status: "pending",
+      createdAt: new Date().toISOString().slice(0, 10),
+    };
+    users.push(user);
+    writeFormalUsers(users);
+    return publicProfile(user);
+  });
 }
 
 function withoutCredentials(user) {
@@ -146,6 +164,7 @@ function withoutCredentials(user) {
   return {
     id, name, role, grade, avatar, mode, status, email: email || "", createdAt: createdAt || "",
     mentorId: mentorId ?? null, mentorName: mentorName || "", canManagePlatform: canManagePlatform === true,
+    isPlatformOwner: user.isPlatformOwner === true,
   };
 }
 
@@ -162,21 +181,24 @@ export function restoreFormalUser(id) {
 
 export async function loginByEmail({ email, password }) {
   await delay(400);
-  const user = readFormalUsers().find((u) => u.email === (email || "").trim().toLowerCase());
+  const address = validEmail(email);
+  const user = readFormalUsers().find(u => normalizedEmail(u.email) === address);
   if (!user) throw new Error("该邮箱未注册，请先完成注册");
   // 兼容旧演示账号，成功登录后替换旧密码字段。
   const hash = await demoPasswordHash(password, user.id);
-  if (user.passwordHash ? user.passwordHash !== hash : user.password !== password) throw new Error("密码不正确");
-  if (!user.passwordHash) {
-    const accounts = readFormalUsers();
+  return editAccounts(accounts => {
     const current = accounts.find(item => item.id === user.id);
-    if (!current || current.password !== password) throw new Error("账号已变更，请重新登录");
-    delete current.password;
-    current.passwordHash = hash;
-    writeFormalUsers(accounts);
+    if (!current || normalizedEmail(current.email) !== address) throw new Error("账号已变更，请重新登录");
+    if (!password || (current.passwordHash ? current.passwordHash !== hash : current.password !== password)) {
+      throw new Error("密码不正确");
+    }
+    if (!current.passwordHash) {
+      delete current.password;
+      current.passwordHash = hash;
+      writeFormalUsers(accounts);
+    }
     return publicProfile(current);
-  }
-  return publicProfile(user);
+  });
 }
 
 function currentReviewer(users) {
@@ -200,30 +222,149 @@ export async function listFormalUsers() {
 }
 export async function reviewUser(id, action) {
   await delay(300);
-  const users = readFormalUsers();
-  const actor = currentReviewer(users);
-  const u = users.find((x) => x.id === id);
-  if (!u || u.status !== "pending" || id === actor?.id || !canViewAccount(actor, u)) {
-    throw new Error("该申请已处理或当前账号没有审核权限");
-  }
-  if (!["approve", "reject"].includes(action)) throw new Error("审核操作无效");
-  u.status = action === "approve" ? "approved" : "rejected";
-  writeFormalUsers(users);
-  return { id: u.id, status: u.status };
+  return editAccounts(users => {
+    const actor = currentReviewer(users);
+    const u = users.find(x => x.id === id);
+    if (!u || u.status !== "pending" || id === actor?.id || !canViewAccount(actor, u)) {
+      throw new Error("该申请已处理或当前账号没有审核权限");
+    }
+    if (!["approve", "reject"].includes(action)) throw new Error("审核操作无效");
+    u.status = action === "approve" ? "approved" : "rejected";
+    writeFormalUsers(users);
+    return { id: u.id, status: u.status };
+  });
 }
 
 export async function assignStudentMentor(studentId, mentorId) {
   await delay(300);
-  const users = readFormalUsers();
-  if (!currentReviewer(users)?.canManagePlatform) throw new Error("需要平台管理权限才能调整指导导师");
-  const student = users.find(user => user.id === studentId && user.role === "student");
-  if (!student || !["pending", "approved"].includes(student.status)) throw new Error("无法为该学生调整指导导师");
-  const mentor = registrationMentors(users).find(user => user.id === mentorId);
-  if (!mentor) throw new Error("请选择已通过审核的指导导师");
-  student.mentorId = mentor.id;
-  student.mentorName = mentor.name;
+  return editAccounts(users => {
+    if (!currentReviewer(users)?.canManagePlatform) throw new Error("需要平台管理权限才能调整指导导师");
+    const student = users.find(user => user.id === studentId && user.role === "student");
+    if (!student || !["pending", "approved"].includes(student.status)) throw new Error("无法为该学生调整指导导师");
+    const mentor = registrationMentors(users).find(user => user.id === mentorId);
+    if (!mentor) throw new Error("请选择已通过审核的指导导师");
+    student.mentorId = mentor.id;
+    student.mentorName = mentor.name;
+    writeFormalUsers(users);
+    return { id: student.id, mentorId: mentor.id };
+  });
+}
+
+/* ---------- 本机负责人、管理授权和交接 ---------- */
+// 授权、日志和唯一负责人放在同一次 localStorage 写入中，交接时一起移交。
+// 这些字段不进入 session、注册目录或审核列表。正式环境由数据库独立校验权限。
+function saveAccess(users, actor, action, target) {
+  const owners = users.filter(user => user.isPlatformOwner);
+  const owner = owners[0];
+  if (owners.length !== 1 || owner.role !== "mentor" || owner.status !== "approved" || !owner.canManagePlatform) {
+    throw new Error("必须保留一名已通过审核的平台负责人");
+  }
+  const access = owner.platformAccess;
+  access.log = [{
+    action, actorName: actor.name, targetName: target.name, createdAt: new Date().toISOString(),
+  }, ...access.log].slice(0, 50);
   writeFormalUsers(users);
-  return { id: student.id, mentorId: mentor.id };
+  const updated = restoreDemoUser(actor.id) || publicProfile(actor);
+  localStorage.setItem("ss_session", JSON.stringify(updated));
+  return { id: target.id };
+}
+
+function registeredAccount(users, id, email) {
+  const address = validEmail(email);
+  const matches = users.filter(user => normalizedEmail(user.email) === address);
+  const target = matches[0];
+  if (matches.length !== 1 || target.id !== id || target.mode !== "formal" || (!target.passwordHash && !target.password)) {
+    throw new Error("请核对已注册的账号和邮箱");
+  }
+  return target;
+}
+
+export async function initializePlatformOwner(userId, email) {
+  return editAccounts(users => {
+    if (users.some(user => user.isPlatformOwner)) throw new Error("已有平台负责人，请使用负责人交接功能");
+    const actor = currentReviewer(users);
+    if (actor?.id !== "u4" || !actor.canManagePlatform) throw new Error("仅允许初始管理演示账号设置首位负责人");
+    const target = registeredAccount(users, userId, email);
+    if (!["student", "mentor"].includes(target.role) || !["pending", "approved"].includes(target.status)) {
+      throw new Error("仅可选择待审核或已通过的师生账号");
+    }
+    Object.assign(target, {
+      role: "mentor", status: "approved", grade: "指导导师", mentorId: null, mentorName: "",
+      isPlatformOwner: true, canManagePlatform: true, platformAccess: { demoManagers: [], log: [] },
+    });
+    return saveAccess(users, actor, "owner_initialized", target);
+  });
+}
+
+function currentOwner(users) {
+  const actor = currentReviewer(users);
+  if (!actor?.isPlatformOwner || !actor.canManagePlatform) throw new Error("仅平台负责人可执行此操作");
+  return actor;
+}
+
+async function withOwner(password, update) {
+  const account = currentOwner(readFormalUsers());
+  if (!password) throw new Error("请输入当前账号的密码");
+  const hash = await demoPasswordHash(password, account.id);
+  return editAccounts(users => {
+    const owner = currentOwner(users);
+    if (owner.id !== account.id || owner.email !== account.email) throw new Error("当前账号已变更，请重新登录");
+    if (owner.passwordHash ? hash !== owner.passwordHash : password !== owner.password) throw new Error("当前密码不正确");
+    return update(users, owner);
+  });
+}
+
+function requireOtherMentor(owner, target) {
+  if (target?.id === owner.id) throw new Error("平台负责人不能撤销或变更自己的权限，请先交接");
+  if (target?.role !== "mentor" || target.status !== "approved") throw new Error("请选择已通过审核的导师");
+}
+
+export async function setPlatformManager(mentorId, enabled, password) {
+  return withOwner(password, (users, owner) => {
+    const demo = demoAccounts.find(user => user.id === mentorId);
+    const target = demo || users.find(user => user.id === mentorId);
+    requireOtherMentor(owner, target);
+    if (typeof enabled !== "boolean") throw new Error("无效的权限设置");
+    if (!!target.canManagePlatform === enabled) throw new Error("该权限已更新，请刷新查看");
+    if (demo) {
+      const managers = new Set(owner.platformAccess.demoManagers);
+      if (enabled) managers.add(mentorId);
+      else managers.delete(mentorId);
+      owner.platformAccess.demoManagers = [...managers];
+    } else {
+      target.canManagePlatform = enabled;
+    }
+    return saveAccess(users, owner, enabled ? "manager_granted" : "manager_revoked", target);
+  });
+}
+
+export async function transferPlatformOwner(mentorId, email, password) {
+  return withOwner(password, (users, owner) => {
+    const target = registeredAccount(users, mentorId, email);
+    requireOtherMentor(owner, target);
+    target.platformAccess = owner.platformAccess;
+    target.isPlatformOwner = target.canManagePlatform = true;
+    delete owner.platformAccess;
+    owner.isPlatformOwner = owner.canManagePlatform = false;
+    return saveAccess(users, owner, "owner_transferred", target);
+  });
+}
+
+export async function changeOwnerEmail(newEmail, password) {
+  return withOwner(password, (users, owner) => {
+    const address = validEmail(newEmail);
+    if (address === normalizedEmail(owner.email)) throw new Error("新邮箱与当前邮箱相同");
+    if (users.some(user => normalizedEmail(user.email) === address)) throw new Error("该邮箱已被其他账号使用");
+    owner.email = address;
+    saveAccess(users, owner, "email_changed", owner);
+    return { pending: false, email: address };
+  });
+}
+
+export async function listPlatformAccessLog() {
+  const users = readFormalUsers();
+  if (!currentReviewer(users)?.canManagePlatform) throw new Error("需要平台管理权限才能查看操作记录");
+  return users.find(user => user.isPlatformOwner)?.platformAccess?.log ?? [];
 }
 
 /* ---------- 初心堂 ---------- */

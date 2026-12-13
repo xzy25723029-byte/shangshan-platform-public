@@ -25,7 +25,7 @@ const localFallback = (name, fn) => async (...args) => {
 const uid = async () => (await supabase.auth.getUser()).data.user?.id;
 
 // 企业微信绑定信息仅通过当前账号的验证接口读取。
-const profileColumns = "id, username, real_name, role, grade, avatar_url, status, created_at, mentor_id, can_manage_platform";
+const profileColumns = "id, username, real_name, role, grade, avatar_url, status, created_at, mentor_id, can_manage_platform, is_platform_owner";
 const toClientUser = (p) => ({
   id: p.id,
   username: p.username,
@@ -34,6 +34,7 @@ const toClientUser = (p) => ({
   role: p.role,
   mentorId: p.mentor_id || null,
   canManagePlatform: p.role === "mentor" && p.can_manage_platform === true,
+  isPlatformOwner: p.role === "mentor" && p.can_manage_platform === true && p.is_platform_owner === true,
   grade: p.grade || "",
   avatar: p.avatar_url || "avatar-user.png",
   mode: "formal",
@@ -138,6 +139,67 @@ export async function loginByEmail({ email, password }) {
     throw authFailure(error, "登录未完成，请稍后重试。");
   }
   return profileOf(data.user.id);
+}
+
+// 敏感操作单独向 Auth 复核当前密码。临时会话不落盘，密码不发给业务函数。
+async function withOwnerSession(password, change) {
+  if (!password) throw new Error("请输入当前账号的密码。");
+  const { data: { user }, error } = await supabase.auth.getUser();
+  if (error || !user?.email) throw new Error("登录已失效，请重新登录。");
+  const current = await profileOf(user.id);
+  if (!current.isPlatformOwner) throw new Error("仅当前平台负责人可以操作。");
+  const proof = createClient(url, anonKey, {
+    auth: {
+      storageKey: "ss-owner-" + window.crypto.randomUUID(),
+      persistSession: false, autoRefreshToken: false, detectSessionInUrl: false,
+    },
+  });
+  const { data, error: authError } = await proof.auth.signInWithPassword({ email: user.email, password });
+  if (authError) throw authFailure(authError, "当前密码验证失败，请重试。");
+  try {
+    if (data.user?.id !== user.id || !data.session) throw new Error("登录账号已变更，请刷新重试。");
+    return await change(proof);
+  } finally {
+    await proof.auth.signOut({ scope: "local" }).catch(() => {});
+  }
+}
+
+async function changeAccess(body, password) {
+  return withOwnerSession(password, async proof => {
+    const { data, error } = await proof.functions.invoke("platform-access", { body, timeout: 20000 });
+    if (error) {
+      const detail = await error.context?.json?.().catch(() => null);
+      throw new Error(detail?.error || "未能确认权限变更，请刷新权限记录后核实。");
+    }
+    if (!data?.ok) throw new Error("未能确认权限变更，请刷新后核实。");
+    return { id: body.mentorId };
+  });
+}
+
+export function setPlatformManager(mentorId, enabled, password) {
+  return changeAccess({ action: "manager", mentorId, enabled }, password);
+}
+
+export function transferPlatformOwner(mentorId, email, password) {
+  return changeAccess({ action: "transfer", mentorId, email: email.trim().toLowerCase() }, password);
+}
+
+export function changeOwnerEmail(newEmail, password) {
+  return withOwnerSession(password, async proof => {
+    const email = newEmail.trim().toLowerCase();
+    const { data, error } = await proof.auth.updateUser(
+      { email }, { emailRedirectTo: window.location.origin + window.location.pathname }
+    );
+    if (error) throw authFailure(error, "邮箱更改未完成，请检查邮箱是否可用。");
+    return { pending: data.user?.email?.toLowerCase() !== email, email };
+  });
+}
+
+export async function listPlatformAccessLog() {
+  const rows = await readProfile(supabase.rpc("platform_access_log"));
+  return rows.map(row => ({
+    action: row.action, actorName: row.actor_name, targetName: row.target_name, createdAt: row.created_at,
+  }));
 }
 
 export async function countPendingRegistrations() {
