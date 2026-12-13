@@ -20,7 +20,8 @@ const chuxintangRoutes = [
 
 const routes = [
   { path: "/login", component: () => import("../pages/auth/Login.vue"), meta: { guest: true } },
-  { path: "/invite", component: () => import("../pages/auth/Invite.vue"), meta: { guest: true } },
+  { path: "/student/pending", component: () => import("../pages/student/PendingReview.vue"), meta: { title: "等待审核" } },
+  { path: "/invite", redirect: { path: "/login", query: { mode: "register" } } },
   {
     path: "/student",
     component: () => import("../layouts/AppShell.vue"),
@@ -42,7 +43,6 @@ const routes = [
       { path: "alumni", component: () => import("../pages/student/Alumni.vue"), meta: { title: "师兄师姐 · 传承" } },
       { path: "members", component: () => import("../pages/student/Members.vue"), meta: { title: "成员名录" } },
       { path: "ai-settings", component: () => import("../pages/student/AISettings.vue"), meta: { title: "AI 导师设置" } },
-      { path: "pending", component: () => import("../pages/student/PendingReview.vue"), meta: { title: "等待审核" } },
       { path: ":any(.*)", component: () => import("../pages/ComingSoon.vue") },
     ],
   },
@@ -57,23 +57,23 @@ const routes = [
       { path: "projects/:id/:stage(opening|midterm|final)?", component: () => import("../pages/student/InnovationCenter/Detail.vue"), meta: { title: "课题详情" } },
       { path: "cognitive", component: () => import("../pages/mentor/CognitiveView.vue"), meta: { title: "认知侧写查看" } },
       { path: "skill-grant", component: () => import("../pages/mentor/SkillGrant.vue"), meta: { title: "技能包授权" } },
+      { path: "registrations", component: () => import("../pages/admin/UserReview.vue"), meta: { title: "注册审核", directory: true } },
+      { path: "students", component: () => import("../pages/admin/UserReview.vue"), meta: { title: "学生管理", directory: true } },
+      { path: "system", component: () => import("../pages/admin/UserReview.vue"), meta: { title: "系统管理", directory: true, platformOnly: true } },
+      { path: "resources", redirect: "/mentor/resources/people" },
+      { path: "resources/people", component: () => import("../pages/admin/PeopleLib.vue"), meta: { title: "人物库" } },
+      { path: "resources/videos", component: () => import("../pages/admin/VideoLib.vue"), meta: { title: "视频资源" } },
+      { path: "resources/modules", component: () => import("../pages/admin/ModuleConfig.vue"), meta: { title: "模块配置" } },
+      { path: "content", redirect: "/mentor/resources/people" },
+      { path: "", redirect: "/mentor/week" },
       { path: ":any(.*)", component: () => import("../pages/ComingSoon.vue") },
     ],
   },
-  {
-    path: "/admin",
-    component: () => import("../layouts/AppShell.vue"),
-    meta: { role: "admin" },
-    children: [
-      { path: "people", component: () => import("../pages/admin/PeopleLib.vue"), meta: { title: "人物库" } },
-      { path: "videos", component: () => import("../pages/admin/VideoLib.vue"), meta: { title: "视频资源" } },
-      { path: "modules", component: () => import("../pages/admin/ModuleConfig.vue"), meta: { title: "模块配置" } },
-      { path: "users", component: () => import("../pages/admin/UserReview.vue"), meta: { title: "用户与角色" } },
-      { path: "projects", component: () => import("../pages/student/InnovationCenter/List.vue"), meta: { title: "大创管理" } },
-      { path: "projects/:id", component: () => import("../pages/student/InnovationCenter/Detail.vue"), meta: { title: "课题详情" } },
-      { path: ":any(.*)", component: () => import("../pages/ComingSoon.vue") },
-    ],
-  },
+  // 旧书签进入同一导师工作台，仍受目标页的角色和权限校验。
+  { path: "/admin/users", redirect: "/mentor/registrations" },
+  { path: "/admin/:resource(people|videos|modules)", redirect: to => "/mentor/resources/" + to.params.resource },
+  { path: "/admin/projects/:id?", redirect: to => to.path.replace("/admin/", "/mentor/") },
+  { path: "/admin/:any(.*)*", redirect: "/mentor/week" },
   { path: "/", redirect: "/student/home" },
   { path: "/:pathMatch(.*)*", redirect: "/student/home" },
 ];
@@ -83,20 +83,19 @@ const router = createRouter({
   routes,
 });
 
-router.beforeEach((to) => {
+router.beforeEach(async (to) => {
   const auth = useAuthStore();
-  if (!auth.user) auth.restore();
+  if (!auth.user) await auth.restore();
+  else if (to.meta.platformOnly) await auth.refreshAccess();
 
   const isGuest = to.matched.some((r) => r.meta.guest);
   if (!auth.user && !isGuest) return { path: "/login", query: { redirect: to.fullPath } };
   if (auth.user) {
     if (isGuest) return auth.homePath();
-    /* 正式学员待审核：只能停留在等待审核页 */
-    if (auth.isPending() && to.path !== "/student/pending") return "/student/pending";
-    const required = to.matched.find((r) => r.meta.role)?.meta.role;
-    if (required && auth.role !== required && !(required === "admin" && auth.role === "super_admin")) {
-      return auth.homePath();
-    }
+    if (auth.isPending()) return to.path === "/student/pending" ? true : "/student/pending";
+    if (to.path === "/student/pending") return auth.homePath();
+    if (to.meta.role && auth.role !== to.meta.role) return auth.homePath();
+    if (to.meta.platformOnly && !auth.canManagePlatform) return auth.homePath();
   }
   return true;
 });

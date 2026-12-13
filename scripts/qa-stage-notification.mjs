@@ -5,6 +5,7 @@ import { chromium } from "playwright";
 import { createServer } from "vite";
 
 const projectId = randomUUID();
+const studentId = randomUUID();
 const mentorId = randomUUID();
 let allowReview = false;
 const noteText = "开题报告已附上。\n第二页是项目计划。";
@@ -30,15 +31,53 @@ try {
   browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined });
   const page = await browser.newPage();
   page.setDefaultTimeout(10000);
-  await page.addInitScript(() => {
-    if (!localStorage.getItem("ss_session")) localStorage.setItem("ss_session", JSON.stringify({
-      role: "student", name: "测试学生", mode: "formal", status: "approved",
-    }));
+  const profiles = [
+    { id: studentId, role: "student", real_name: "测试学生", username: "student@example.invalid" },
+    { id: mentorId, role: "mentor", real_name: "审核导师", username: "mentor@example.invalid" },
+  ];
+  // 以本地 Auth 响应创建真实 SDK 会话，刷新时由 getSession 恢复。
+  await page.route("**/auth/v1/**", route => {
+    const request = route.request();
+    const url = new URL(request.url());
+    if (url.pathname === "/auth/v1/logout") return route.fulfill({ status: 204 });
+    assert.equal(url.pathname, "/auth/v1/token");
+    assert.equal(url.searchParams.get("grant_type"), "password");
+    const { email } = request.postDataJSON();
+    const profile = profiles.find(p => p.username === email);
+    assert.ok(profile);
+    return route.fulfill({ json: {
+      user: { id: profile.id, email }, token_type: "bearer", expires_in: 3600,
+      access_token: "session-" + profile.id, refresh_token: "test-refresh",
+    } });
   });
+
+  async function signIn(profile, path) {
+    await page.goto(server.resolvedUrls.local[0] + "#" + path);
+    await page.getByRole("button", { name: "邮箱登录", exact: true }).click();
+    const form = page.locator("form.formal-form");
+    await form.getByLabel("邮箱").fill(profile.username);
+    await form.getByLabel("密码").fill("Test-" + randomUUID());
+    await form.locator('button[type="submit"]').click();
+    await page.waitForURL(url => url.hash === "#" + path);
+  }
 
   await page.route("**/rest/v1/**", async route => {
     const name = new URL(route.request().url()).pathname.split("/").pop();
     switch (name) {
+      case "list_registration_mentors":
+        return route.fulfill({ json: [{ id: mentorId, real_name: "审核导师" }] });
+      case "profiles": {
+        const request = route.request();
+        if (request.method() === "HEAD") {
+          assert.equal(new URL(request.url()).searchParams.get("status"), "eq.pending");
+          return route.fulfill({ status: 200, headers: { "content-range": "*/0" } });
+        }
+        const id = new URL(request.url()).searchParams.get("id");
+        const profile = profiles.find(p => id === "eq." + p.id);
+        assert.ok(profile);
+        assert.equal(request.headers().authorization, "Bearer session-" + profile.id);
+        return route.fulfill({ json: [{ ...profile, status: "approved", created_at: new Date().toISOString() }] });
+      }
       case "innovation_workspace":
         assert.equal(route.request().postDataJSON().operation, "list");
         return route.fulfill({ json: [] });
@@ -112,9 +151,9 @@ try {
     if (body.action === "unbind") Object.assign(account, { bound: false, userid: null, enabled: false });
     return route.fulfill({ json: account });
   });
-  await page.goto(server.resolvedUrls.local[0] + "#/student/project/" + projectId + "?stage=opening");
+  await signIn(profiles[0], "/student/project/" + projectId + "?stage=opening");
   const dialog = page.getByRole("dialog", { name: "企业微信提醒" });
-  await page.getByRole("button", { name: "企业微信提醒" }).click();
+  await page.getByRole("button", { name: "企业微信提醒", exact: true }).click();
   const userid = "student.01";
   await dialog.getByLabel(/企业微信成员账号/).fill(userid);
   await dialog.getByRole("button", { name: "获取验证码" }).click();
@@ -193,11 +232,11 @@ try {
       event: "submitted", projectId, stageId: "opening", submissionId: history[0].id,
     });
   }
-  await page.evaluate(id => localStorage.setItem("ss_session", JSON.stringify({
-    id, role: "mentor", name: "审核导师", mode: "formal", status: "approved",
-  })), mentorId);
+  await page.locator("button.profile").click();
+  await page.getByRole("menuitem", { name: "退出登录" }).click();
+  await page.waitForURL("**/#/login");
   await page.goto("about:blank");
-  await page.goto(server.resolvedUrls.local[0] + "#/mentor/projects/" + projectId + "/opening?submission=" + history[0].id);
+  await signIn(profiles[1], "/mentor/projects/" + projectId + "/opening?submission=" + history[0].id);
   const review = panel.getByRole("form", { name: "审核阶段材料" });
   const preReview = panel.locator("details.assessment");
   assert.equal(await preReview.getAttribute("open"), null);

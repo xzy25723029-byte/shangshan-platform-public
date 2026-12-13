@@ -25,6 +25,16 @@ async function rpc(name, operation, payload) {
 export function innovationApi(user) {
   return async (operation, payload = {}) => {
     if (useMock) return demoWorkflow(user, operation, payload);
+    if (operation === "save_abstract") {
+      const { data, error } = await supabase.rpc("save_project_abstract", {
+        p_project_id: payload.project_id,
+        p_abstract: payload.abstract,
+        p_expected_abstract: payload.expected_abstract,
+      });
+      if (error?.code === "PGRST202") throw new Error("当前站点尚未启用摘要保存，请联系管理员更新数据库。");
+      if (error) throw error;
+      return data;
+    }
     if (operation === "create" && !payload.owner_id) return rpc("innovation_lifecycle", "create_group", payload);
     if (lifecycleOps.has(operation)) return rpc("innovation_lifecycle", operation, payload);
     if (operation === "detail") {

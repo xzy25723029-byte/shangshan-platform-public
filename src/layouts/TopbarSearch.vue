@@ -19,27 +19,15 @@ async function logout() {
   router.push("/login");
 }
 
-const roleLabel = () => {
-  if (auth.isMentor) return "导师";
-  if (auth.role === "super_admin") return "平台管理员";
-  if (auth.role === "admin") return "内容管理员";
-  return "环境工程 2022级";
-};
+const roleLabel = () => auth.isStudent ? "学生" : auth.isPlatformOwner ? "平台负责人" : auth.canManagePlatform ? "导师 · 平台管理" : "导师";
 
 /* 资源中心快捷入口（按角色展示） */
 const resourceEntries = () => {
   if (auth.isMentor) {
     return [
-      { label: "批阅工作台", to: "/mentor/review" },
-      { label: "认知侧写查看", to: "/mentor/cognitive" },
-      { label: "技能包授权", to: "/mentor/skill-grant" },
-    ];
-  }
-  if (auth.canManageContent) {
-    return [
-      { label: "人物库", to: "/admin/people" },
-      { label: "视频资源", to: "/admin/videos" },
-      { label: "模块配置", to: "/admin/modules" },
+      { label: "人物库", to: "/mentor/resources/people" },
+      { label: "视频资源", to: "/mentor/resources/videos" },
+      { label: "模块配置", to: "/mentor/resources/modules" },
     ];
   }
   return [
@@ -88,7 +76,7 @@ const resourceEntries = () => {
           <div>
             <strong>{{ auth.user?.name }}</strong>
             <span>
-              {{ auth.isFormal() ? (auth.user?.status === "pending" ? "正式学员 · 待审核" : `正式学员 · ${(auth.user?.email || "").split("@")[0]}`) : (auth.user?.grade || roleLabel()) }}
+              {{ auth.isFormal() ? `${auth.isStudent ? "学生" : roleLabel()} · ${(auth.user?.email || "").split("@")[0]}` : (auth.user?.grade || roleLabel()) }}
               <em v-if="!auth.isFormal()" class="mode-tag">演示</em>
             </span>
           </div>
@@ -98,7 +86,7 @@ const resourceEntries = () => {
           <el-dropdown-menu>
             <el-dropdown-item @click="menuVisible = false">
               <router-link v-if="auth.isStudent" to="/student/ai-settings" class="profile-link">AI 导师设置</router-link>
-              <span v-else class="profile-link">账号信息</span>
+              <router-link v-else to="/mentor/week" class="profile-link">导师工作台</router-link>
             </el-dropdown-item>
             <el-dropdown-item v-if="canBind" @click="app.wecomOpen = true">
               <WechatLogo :size="17" />企业微信提醒

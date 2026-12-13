@@ -116,7 +116,7 @@ async function remove(member) {
     <form v-if="mode === 'invite'" class="innovation-form invite-panel" aria-label="邀请学生" @submit.prevent="sendInvites">
       <div class="invite-search">
         <MagnifyingGlass :size="16" />
-        <input v-model="query" type="search" aria-label="搜索学生账号" placeholder="输入姓名、账号或专业年级搜索" @keydown.enter.prevent="search" />
+        <input v-model="query" type="search" aria-label="搜索学生账号" placeholder="输入姓名或专业年级搜索" @keydown.enter.prevent="search" />
         <button type="button" class="btn ghost small" :disabled="searching" @click="search">搜索</button>
       </div>
       <p v-if="searching" class="ic-muted" role="status">正在搜索…</p>
@@ -125,7 +125,7 @@ async function remove(member) {
         <label v-for="student in results" :key="student.id" :class="{ disabled: inviteState(student) }">
           <input v-model="picked" type="checkbox" :value="student.id" :disabled="!!inviteState(student)" :aria-label="`邀请 ${student.name}`" />
           <img class="ic-avatar" :src="`/assets/${student.avatar || 'avatar-user.png'}`" alt="" />
-          <span><b>{{ student.name }}</b><small>{{ student.grade || student.username || "学生账号" }}</small></span>
+          <span><b>{{ student.name }}</b><small>{{ student.grade || "学生账号" }}</small></span>
           <em v-if="inviteState(student)" class="ic-badge">{{ inviteState(student) }}</em>
         </label>
       </div>
@@ -138,7 +138,7 @@ async function remove(member) {
       </div>
     </form>
 
-    <!-- 直接分配（管理员/导师建档用） -->
+    <!-- 直接分配（导师建档用） -->
     <ProjectSetupForm v-if="mode === 'assign'" :project="project" @saved="mode = ''; emit('changed')" @cancel="mode = ''" />
 
     <!-- 分工编辑 -->

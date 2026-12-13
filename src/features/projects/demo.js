@@ -1,6 +1,6 @@
 import { read, transaction } from "./demo-db";
-import { directory } from "./demo-directory";
-import { PHASES, CLOSED, nextPhase, emptyOpening, OPENING_TEXT_FIELDS, RESOURCE_KINDS, ACHIEVEMENT_KINDS, DISCUSSION_KINDS } from "./lifecycle";
+import { projectDirectory } from "./demo-directory";
+import { PHASES, CLOSED, ABSTRACT_LIMIT, nextPhase, emptyOpening, OPENING_TEXT_FIELDS, RESOURCE_KINDS, ACHIEVEMENT_KINDS, DISCUSSION_KINDS } from "./lifecycle";
 
 export function isMember(project, user) {
   return user?.role === "student" && project?.members.some(person => person.id === user.id);
@@ -8,16 +8,13 @@ export function isMember(project, user) {
 export function canReview(project, user) {
   return !!project?.mentor_id && user?.role === "mentor" && project.mentor_id === user.id;
 }
-function manager(project, user) {
-  return ["admin", "super_admin"].includes(user.role) || (user.role === "mentor" && project.mentor_id === user.id);
-}
 function visible(project, user) {
-  return manager(project, user) || isMember(project, user);
+  return canReview(project, user) || isMember(project, user);
 }
 function ensure(value, message) {
   if (!value) throw new Error(message);
 }
-const person = (id, role) => directory.find(p => p.id === id && p.role === role);
+const person = (directory, id, role) => directory.find(p => p.id === id && p.role === role);
 const now = () => new Date().toISOString();
 const text = (value, max, message) => {
   const result = String(value ?? "").trim();
@@ -26,17 +23,17 @@ const text = (value, max, message) => {
 };
 const uid = () => window.crypto.randomUUID();
 
-function setMentor(project, values, user) {
-  const mentor = person(values.mentor_id, "mentor");
-  ensure(mentor && (user.role !== "mentor" || mentor.id === user.id), "请选择可分配的指导导师。");
+function setMentor(project, values, user, directory) {
+  const mentor = person(directory, values.mentor_id, "mentor");
+  ensure(mentor && user.role === "mentor" && mentor.id === user.id, "请选择可分配的指导导师。");
   Object.assign(project, { mentor_id: mentor.id, mentor_name: mentor.name });
 }
-function assign(project, values, user) {
-  setMentor(project, values, user);
-  const owner = person(values.owner_id, "student");
+function assign(project, values, user, directory) {
+  setMentor(project, values, user, directory);
+  const owner = person(directory, values.owner_id, "student");
   ensure(owner, "请选择可分配的成员和导师。");
   const members = [...new Set([owner.id, ...(values.student_ids || [])])].map(id => {
-    const student = person(id, "student");
+    const student = person(directory, id, "student");
     ensure(student, "请选择名单内的学生。");
     const existing = project.members.find(m => m.id === id);
     const role = id === owner.id ? "负责人" : existing?.role && existing.role !== "负责人" ? existing.role : "成员";
@@ -90,24 +87,30 @@ function summary(p, user) {
   const { id, name, field, type, abstract, status, started_at, mentor_name, owner_name, phase } = p;
   return { id, name, field, type, abstract, status, started_at, mentor_name, owner_name, phase: phase || "initiation",
     phase_request: !!p.phase_request, member_count: p.members.length,
-    pending_invites: manager(p, user) ? (p.invitations || []).filter(i => i.status === "pending").length : 0,
+    pending_invites: canReview(p, user) ? (p.invitations || []).filter(i => i.status === "pending").length : 0,
     can_decide: user.role === "mentor" && p.mentor_id === user.id };
 }
 
 export async function demoWorkflow(user, operation, payload) {
+  const directory = projectDirectory();
+  if (user.mode === "formal" && ["student", "mentor"].includes(user.role)) {
+    ensure(person(directory, user.id, user.role), "账号审核通过后才能使用大创平台。");
+  }
   const reads = ["list", "detail", "directory", "my_invitations", "search_students"].includes(operation);
   return transaction(["projects", "submissions"], reads ? "readonly" : "readwrite", async tx => {
     const store = tx.objectStore("projects");
     const submissions = tx.objectStore("submissions").index("stage");
     if (operation === "directory") {
-      ensure(["admin", "super_admin", "mentor"].includes(user.role), "无权查询分配名单。");
-      return { viewer_id: user.id, people: directory };
+      ensure(user.role === "mentor", "无权查询分配名单。");
+      const projects = (await read(store.getAll())).filter(project => canReview(project, user));
+      const members = new Set(projects.flatMap(project => project.members.map(member => member.id)));
+      return { viewer_id: user.id, people: projectDirectory(user.id, members) };
     }
     if (operation === "search_students") {
-      ensure(["admin", "super_admin", "mentor"].includes(user.role), "只有导师或管理员可以邀请学生。");
+      ensure(user.role === "mentor", "只有导师可以邀请学生。");
       const query = (payload.query || "").trim().toLowerCase();
-      return directory.filter(p => p.role === "student" && [p.name, p.username, p.grade].join(" ").toLowerCase().includes(query))
-        .slice(0, 20).map(({ id, name, grade, avatar, username }) => ({ id, name, grade, avatar, username }));
+      return directory.filter(p => p.role === "student" && [p.name, p.grade].join(" ").toLowerCase().includes(query))
+        .slice(0, 20).map(({ id, name, grade, avatar }) => ({ id, name, grade, avatar }));
     }
     if (operation === "list") {
       const query = (payload.query || "").trim().toLowerCase();
@@ -125,13 +128,13 @@ export async function demoWorkflow(user, operation, payload) {
           mentor_name: p.mentor_name, invited_by_name: i.invited_by_name, message: i.message, created_at: i.created_at })));
     }
     if (operation === "create") {
-      ensure(["admin", "super_admin", "mentor"].includes(user.role) && payload.name?.trim(), "无权创建课题或名称为空。");
+      ensure(user.role === "mentor" && payload.name?.trim(), "无权创建课题或名称为空。");
       const { id, type, field, abstract, started_at } = payload;
       const project = { id, name: text(payload.name, 120), type: text(type, 80), field: text(field, 80),
-        abstract: text(abstract, 3000), started_at, status: "active", owner_id: null, owner_name: "",
+        abstract: text(abstract, ABSTRACT_LIMIT), started_at, status: "active", owner_id: null, owner_name: "",
         members: [], tasks: [], stages: [], ...lifecycleDefaults() };
-      if (payload.owner_id) assign(project, payload, user);
-      else setMentor(project, payload, user);
+      if (payload.owner_id) assign(project, payload, user, projectDirectory(user.id));
+      else setMentor(project, payload, user, directory);
       store.add(project);
       return { id };
     }
@@ -142,7 +145,8 @@ export async function demoWorkflow(user, operation, payload) {
       ensure(invite.status === "pending", "该邀请已处理。");
       Object.assign(invite, { status: payload.accept ? "accepted" : "declined", responded_at: now() });
       if (payload.accept && !project.members.some(m => m.id === user.id)) {
-        const student = person(user.id, "student") || user;
+        const student = person(directory, user.id, "student");
+        ensure(student, "请选择名单内的学生账号。");
         const lead = !project.owner_id;
         project.members.push({ id: user.id, name: student.name, avatar: student.avatar, role: lead ? "负责人" : "成员", duty: "" });
         if (lead) Object.assign(project, { owner_id: user.id, owner_name: student.name });
@@ -157,7 +161,7 @@ export async function demoWorkflow(user, operation, payload) {
       throw new Error("无法访问此项目。");
     }
     Object.assign(project, { ...lifecycleDefaults(), ...project });
-    const manages = manager(project, user);
+    const manages = canReview(project, user);
     const member = isMember(project, user);
     const decides = user.role === "mentor" && project.mentor_id === user.id;
     const versions = await latestSubmissions(submissions, project.id);
@@ -192,6 +196,17 @@ export async function demoWorkflow(user, operation, payload) {
 
     function run() {
       switch (operation) {
+        case "save_abstract": {
+          ensure(manages || (member && project.owner_id === user.id), "仅学生负责人和指导导师可编辑课题摘要。");
+          ensure(project.phase !== CLOSED && project.status !== "archived", "课题已结项或归档，无法修改摘要。");
+          ensure(typeof payload.abstract === "string" && payload.abstract.trim(), "请填写课题摘要。");
+          const abstract = text(payload.abstract, ABSTRACT_LIMIT);
+          if (payload.expected_abstract !== (project.abstract ?? "")) {
+            throw Object.assign(new Error("课题摘要已更新，请核对最新内容。"), { code: "40001" });
+          }
+          project.abstract = abstract;
+          return { id: project.id, abstract };
+        }
         case "task_status": {
           const task = project.tasks.find(t => t.id === payload.id);
           ensure(task && (manages || (member && task.assignee_id === user.id)), "无权更新这项任务。");
@@ -201,13 +216,13 @@ export async function demoWorkflow(user, operation, payload) {
         }
         /* ---------- 立项：群组与邀请 ---------- */
         case "invite": {
-          ensure(manages, "只有指导导师或管理员可以邀请学生。");
+          ensure(manages, "只有指导导师可以邀请学生。");
           ensure(project.phase !== CLOSED, "课题已结项。");
           const ids = [...new Set(payload.student_ids || [])];
           ensure(ids.length && ids.length <= 30, "请选择要邀请的学生。");
           const message = text(payload.message, 300);
           for (const id of ids) {
-            const student = person(id, "student");
+            const student = person(directory, id, "student");
             ensure(student, "请选择名单内的学生账号。");
             if (project.members.some(m => m.id === id) || project.invitations.some(i => i.student_id === id && i.status === "pending")) continue;
             project.invitations.push({ id: uid(), student_id: id, student_name: student.name, invited_by: user.id,
@@ -216,14 +231,14 @@ export async function demoWorkflow(user, operation, payload) {
           return { id: project.id };
         }
         case "revoke_invite": {
-          ensure(manages, "只有指导导师或管理员可以撤回邀请。");
+          ensure(manages, "只有指导导师可以撤回邀请。");
           const invite = project.invitations.find(i => i.id === payload.id && i.status === "pending");
           ensure(invite, "邀请不存在或已处理。");
           Object.assign(invite, { status: "revoked", responded_at: now() });
           return { id: invite.id };
         }
         case "remove_member": {
-          ensure(manages, "只有指导导师或管理员可以移除成员。");
+          ensure(manages, "只有指导导师可以移除成员。");
           ensure(project.members.some(m => m.id === payload.student_id), "该学生不在课题中。");
           project.members = project.members.filter(m => m.id !== payload.student_id);
           if (project.owner_id === payload.student_id) Object.assign(project, { owner_id: null, owner_name: "" });
@@ -321,7 +336,7 @@ export async function demoWorkflow(user, operation, payload) {
           return { id: project.id, phase: project.phase };
         }
         case "save_phase_dates": {
-          ensure(manages, "只有导师或管理员可以设置阶段计划。");
+          ensure(manages, "只有导师可以设置阶段计划。");
           const dates = {};
           for (const phase of PHASES) {
             const value = payload.dates?.[phase.key];
@@ -348,7 +363,11 @@ export async function demoWorkflow(user, operation, payload) {
         }
       }
       ensure(manages, "仅课题管理人员可执行此操作。");
-      if (operation === "assign") { assign(project, payload, user); return { id: project.id }; }
+      if (operation === "assign") {
+        const members = new Set(project.members.map(member => member.id));
+        assign(project, payload, user, projectDirectory(user.id, members));
+        return { id: project.id };
+      }
       if (operation === "save_task") {
         const task = { id: payload.id, title: payload.name, status: payload.status,
           stage_id: payload.stage_id || null, assignee_id: payload.assignee_id || null, due_date: payload.due_date || null };

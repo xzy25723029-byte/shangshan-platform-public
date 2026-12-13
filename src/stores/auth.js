@@ -1,6 +1,5 @@
 import { defineStore } from "pinia";
-import { api } from "../api";
-import { demoAccounts } from "../api/mock";
+import { api, useMock } from "../api";
 
 const KEY = "ss_session";
 
@@ -9,22 +8,49 @@ export const useAuthStore = defineStore("auth", {
     user: null,
     loading: false,
     error: "",
+    notice: "",
   }),
   getters: {
     role: (s) => s.user?.role || "",
+    isPlatformOwner() { return this.canManagePlatform && this.user?.isPlatformOwner === true; },
     isStudent: (s) => s.user?.role === "student",
     isMentor: (s) => s.user?.role === "mentor",
-    isAdmin: (s) => s.user?.role === "admin",
-    isSuperAdmin: (s) => s.user?.role === "super_admin",
-    canManageContent: (s) => ["admin", "super_admin"].includes(s.user?.role),
+    canManagePlatform: (s) => s.user?.role === "mentor" && s.user?.canManagePlatform === true &&
+      (s.user.mode !== "formal" || s.user.status === "approved"),
   },
   actions: {
-    restore() {
+    async restore() {
       try {
+        if (!useMock) {
+          this.user = await api.restoreSession();
+          return;
+        }
         const raw = localStorage.getItem(KEY);
-        if (raw) this.user = JSON.parse(raw);
-      } catch {
+        if (raw) {
+          const saved = JSON.parse(raw);
+          this.user = saved?.mode === "formal" ? api.restoreFormalUser(saved.id) : api.restoreDemoUser(saved.id);
+        } else this.user = null;
+      } catch (e) {
         this.user = null;
+        if (!useMock) this.error = e.message;
+      }
+    },
+    // 重查当前导师权限，避免交接或撤权后复用旧标签页中的管理入口。
+    async refreshAccess() {
+      const current = this.user;
+      if (!this.isMentor || this.isPending()) return;
+      try {
+        const updated = useMock
+          ? (this.isFormal() ? api.restoreFormalUser(current.id) : api.restoreDemoUser(current.id))
+          : await api.restoreSession();
+        if (this.user !== current) return;
+        if (!updated || updated.id !== current.id || updated.status !== "approved") {
+          this.user = null;
+          return;
+        }
+        Object.assign(current, updated);
+      } catch {
+        if (this.user === current) Object.assign(current, { canManagePlatform: false, isPlatformOwner: false });
       }
     },
     async login(credentials) {
@@ -40,38 +66,28 @@ export const useAuthStore = defineStore("auth", {
         this.loading = false;
       }
     },
-    async redeemInvite(code) {
-      this.loading = true;
-      this.error = "";
-      try {
-        this.user = await api.redeemInvite(code);
-        localStorage.setItem(KEY, JSON.stringify(this.user));
-      } catch (e) {
-        this.error = e.message || "邀请码无效";
-        throw e;
-      } finally {
-        this.loading = false;
-      }
-    },
     async logout() {
       await api.logout();
       this.user = null;
+      this.error = this.notice = "";
       localStorage.removeItem(KEY);
     },
     // 演示入口：直接选择演示账号
     async loginAs(accountId) {
-      const acc = demoAccounts.find((a) => a.id === accountId);
+      if (!useMock) return;
+      const acc = api.restoreDemoUser(accountId);
       if (!acc) return;
+      this.notice = "";
       this.user = { ...acc };
       localStorage.setItem(KEY, JSON.stringify(this.user));
     },
-    // 正式模式：邮箱注册（内部使用，需邀请码，注册后待审核）
+    // 学生和导师均先申请，审核通过后才开放对应工作区。
     async registerEmail(payload) {
       this.loading = true;
       this.error = "";
       try {
         this.user = await api.registerByEmail(payload);
-        localStorage.setItem(KEY, JSON.stringify(this.user));
+        if (useMock) localStorage.setItem(KEY, JSON.stringify(this.user));
       } catch (e) {
         this.error = e.message || "注册失败";
         throw e;
@@ -85,7 +101,8 @@ export const useAuthStore = defineStore("auth", {
       this.error = "";
       try {
         this.user = await api.loginByEmail(payload);
-        localStorage.setItem(KEY, JSON.stringify(this.user));
+        this.notice = "";
+        if (useMock) localStorage.setItem(KEY, JSON.stringify(this.user));
       } catch (e) {
         this.error = e.message || "登录失败";
         throw e;
@@ -93,17 +110,17 @@ export const useAuthStore = defineStore("auth", {
         this.loading = false;
       }
     },
-    // 是否为正式模式用户（邮箱注册的真实学员）
+    // 是否为正式模式用户
     isFormal() {
       return this.user?.mode === "formal";
     },
-    // 是否待审核（正式学员注册后需管理员审核通过）
+    // 是否待审核
     isPending() {
       return this.user?.mode === "formal" && this.user?.status === "pending";
     },
     homePath() {
+      if (this.isPending()) return "/student/pending";
       if (this.role === "mentor") return "/mentor/week";
-      if (this.role === "admin" || this.role === "super_admin") return "/admin/people";
       return "/student/home";
     },
   },

@@ -13,6 +13,11 @@ export const PHASES = [
 ];
 export const CLOSED = "closed";
 export const PHASE_KEYS = [...PHASES.map(p => p.key), CLOSED];
+export const ABSTRACT_LIMIT = 3000;
+
+export function canEditAbstract(project) {
+  return project.phase !== CLOSED && project.status !== "archived" && (project.is_owner || project.can_decide);
+}
 
 export function phaseIndex(key) {
   const index = PHASE_KEYS.indexOf(key);
@@ -136,7 +141,11 @@ export function readiness(project) {
       return [
         { label: "已确定学生负责人", ok: !!project.owner_id, help: "指导导师在课题群组中分配学生负责人。", target: "team-panel", action: "查看课题群组" },
         { label: "已有学生加入课题群组", ok: project.members.length > 0, help: "导师在群组中邀请学生，学生接受邀请后加入。", target: "team-panel", action: "查看成员邀请" },
-        { label: "课题摘要已填写", ok: filled(project.abstract), help: "建档时未填写课题摘要。请导师与学生核对研究目标和内容，再决定是否进入开题。" },
+        {
+          label: "课题摘要已填写", pendingLabel: "课题摘要尚未填写", ok: filled(project.abstract),
+          help: "请学生负责人或指导导师补充研究目标和主要内容。",
+          target: canEditAbstract(project) ? "project-abstract" : null, action: "去填写摘要",
+        },
         { label: "没有待回复的邀请", ok: !(project.invitations || []).some(i => i.status === "pending"), optional: true },
       ];
     case "opening": {

@@ -240,10 +240,13 @@ try {
   await signIn("李明远", studentPath);
   await verifyMessages(4, "大创审核结果", studentPath + "?stage=midterm&submission=" + secondPath.split("=")[1]);
   await closeBinding();
-  await signIn("内容管理员", "/admin/projects");
-  await page.getByRole("article").filter({ hasText: title }).getByRole("link", { name: "进入课题" }).click();
-  await midterm.getByText("已完成", { exact: true }).waitFor();
-  await button("分配课题成员").waitFor();
+  // 平台管理权限不允许代替其他课题的指导导师。
+  await signIn("王晓林", "/mentor/projects");
+  await page.getByText("目前没有可查看的大创课题。").waitFor();
+  assert.equal(await page.getByRole("article").filter({ hasText: title }).count(), 0);
+  await page.goto(base + "/#/mentor/projects/" + id);
+  await page.getByText(/课题不存在|没有权限|无权查看|无法访问/).first().waitFor();
+  assert.equal(await button("分配课题成员").count(), 0);
   // A mentor tab showing the approved version must recheck when a student submits a newer one.
   await signIn("张涛", "/mentor/projects/" + id);
   await button("企业微信提醒").click();
